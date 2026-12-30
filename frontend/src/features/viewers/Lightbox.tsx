@@ -754,7 +754,7 @@ export function Lightbox({ session, onClose }: LightboxProps) {
                 }}
                 className={lbBtnCls()}
               >
-                ↻ 重新加载
+                ↻ 重试
               </button>
             </div>
           ) : (

@@ -644,22 +644,25 @@ export function SettingsPage({
               {' · '}封面 {cacheStats ? `${cacheStats.covers_files} 个 (${fmtSize(cacheStats.covers_bytes) || '0 KB'})` : '—'}
             </div>
             <div className="flex items-center gap-2 flex-wrap">
-              <label
-                title="缩略图磁盘缓存容量上限（MB），超出后自动按最久未用淘汰"
+              <div
+                title="缩略图磁盘缓存容量上限，单位为 MB，超出后自动按最久未用淘汰"
                 className="inline-flex items-center gap-1.5 h-[32px] px-2.5 bg-[var(--surface)] border border-[var(--border-strong)] focus-within:border-[var(--accent-ui)]"
               >
                 <span className="text-[12px] font-bold text-[var(--text-2)] whitespace-nowrap">缓存容量上限</span>
-                <input
-                  type="number"
-                  min={32}
-                  max={32768}
-                  step={64}
-                  value={cacheLimitMb}
-                  onChange={e => setCacheLimitMb(Math.max(0, Number(e.target.value) || 0))}
-                  className="w-[64px] bg-transparent border-0 text-right ef-mono text-[12px] font-bold text-[var(--text)] outline-none"
-                />
+                <div className="w-[64px]">
+                  <Field
+                    type="number"
+                    min={32}
+                    max={32768}
+                    step={64}
+                    value={String(cacheLimitMb)}
+                    onChange={e => setCacheLimitMb(Math.max(0, Number(e.target.value) || 0))}
+                    aria-label="缓存容量上限"
+                    className="!h-[30px] !px-1 !border-0 !bg-transparent text-right ef-mono !text-[12px] font-bold"
+                  />
+                </div>
                 <span className="ef-mono text-[11px] font-bold text-[var(--text-3)]">MB</span>
-              </label>
+              </div>
               <Button
                 type="button"
                 variant="outline"
@@ -675,7 +678,7 @@ export function SettingsPage({
                   }
                 }}
               >
-                强制全量重扫
+                ↻ 强制全量重扫
               </Button>
               <Button
                 type="button"

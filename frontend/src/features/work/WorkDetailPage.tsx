@@ -357,7 +357,7 @@ export function WorkDetailPage({
         <div className="flex items-center gap-1.5 shrink-0 flex-nowrap">
           {isAdmin && work && (
             <Button variant="topbar" onClick={openEditor} className="!px-2 sm:!px-3 !py-1 !text-[11.5px] sm:!text-[12px]">
-              编辑信息
+              ✎ 编辑信息
             </Button>
           )}
         </div>

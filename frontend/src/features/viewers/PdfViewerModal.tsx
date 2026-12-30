@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState, type MouseEvent as ReactMouse
 import { createPortal } from 'react-dom';
 import * as pdfjsLib from 'pdfjs-dist';
 import type { PDFDocumentProxy, RenderTask } from 'pdfjs-dist/types/src/display/api';
-import { CloseRedButton } from '../../components/endfield';
+import { CloseRedButton, Field } from '../../components/endfield';
 
 pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdfjs/pdf.worker.min.mjs';
 
@@ -438,21 +438,23 @@ export function PdfViewerModal({ title, url, onClose }: PdfViewerModalProps) {
               if (Number.isFinite(parsed)) goPage(parsed);
               else setPageInput(String(pageNum));
             }}
-            className="inline-flex items-center gap-1 px-2 h-[30px] border border-[var(--border-strong)] bg-[var(--surface-2)] ef-mono text-[12px]"
+            className="inline-flex items-center gap-1 px-2 h-[30px] border border-[var(--border-strong)] bg-[var(--surface-2)] focus-within:border-[var(--accent-ui)] ef-mono text-[12px]"
           >
-            <input
-              type="text"
-              inputMode="numeric"
-              value={pageInput}
-              onChange={e => setPageInput(e.target.value)}
-              onBlur={() => {
-                const parsed = parseInt(pageInput, 10);
-                if (Number.isFinite(parsed)) goPage(parsed);
-                else setPageInput(String(pageNum));
-              }}
-              aria-label="页码"
-              className="w-[38px] text-center bg-transparent border-0 text-[var(--text)] font-bold outline-none"
-            />
+            <div className="w-[38px]">
+              <Field
+                type="text"
+                inputMode="numeric"
+                value={pageInput}
+                onChange={e => setPageInput(e.target.value)}
+                onBlur={() => {
+                  const parsed = parseInt(pageInput, 10);
+                  if (Number.isFinite(parsed)) goPage(parsed);
+                  else setPageInput(String(pageNum));
+                }}
+                aria-label="页码"
+                className="!h-[28px] !px-0 !border-0 !bg-transparent text-center ef-mono !text-[12px] font-bold"
+              />
+            </div>
             <span className="text-[var(--text-3)]">/ {numPages || '-'}</span>
           </form>
           <button
@@ -596,7 +598,7 @@ export function PdfViewerModal({ title, url, onClose }: PdfViewerModalProps) {
                   onClick={() => setReloadNonce(n => n + 1)}
                   className="ef-pressable px-3 py-1.5 border border-[var(--accent-ui)] bg-[var(--accent-ui)] text-[var(--accent-ui-ink)] text-[12px] font-bold cursor-pointer"
                 >
-                  ↻ 重新加载
+                  ↻ 重试
                 </button>
                 <a
                   href={appendDownloadParam(url)}

@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { voiceApi } from '../../api/client';
 import type { PlaylistInfo, WorkSummary } from '../../api/types';
-import { Button, Modal, useToast } from '../../components/endfield';
+import { Button, Field, Modal, useToast } from '../../components/endfield';
 
 interface CollectModalProps {
   work: WorkSummary | null;
@@ -90,7 +90,7 @@ export function CollectModal({ work, onClose, onChanged }: CollectModalProps) {
       size="sm"
       dismissOnBackdrop={false}
       kicker="ALBUM COLLECTION"
-      title="收藏此音声专辑到收藏夹"
+      title="COLLECTION // 加入收藏夹"
     >
       {work && (
         <div className="text-[13px] font-bold text-[var(--text-2)] break-words">
@@ -131,16 +131,16 @@ export function CollectModal({ work, onClose, onChanged }: CollectModalProps) {
       </div>
 
       <form onSubmit={handleCreateAndAdd} className="flex gap-2 items-center">
-        <input
-          type="text"
-          value={newName}
-          onChange={e => setNewName(e.target.value)}
-          placeholder="快速新建收藏夹..."
-          maxLength={64}
-          required
-          className="flex-1 min-w-0 h-[32px] px-3 border border-[var(--border-strong)] bg-[var(--surface-2)] text-[var(--text)] text-[13px] outline-none focus:border-[var(--accent-ui)]"
-        />
-        <Button type="submit" variant="accent" size="sm" disabled={busy}>
+        <div className="flex-1 min-w-0">
+          <Field
+            value={newName}
+            onChange={e => setNewName(e.target.value)}
+            placeholder="快速新建收藏夹..."
+            maxLength={64}
+            required
+          />
+        </div>
+        <Button type="submit" variant="accent" size="md" disabled={busy}>
           + 创建并加入
         </Button>
       </form>
