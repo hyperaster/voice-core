@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="zh-CN" data-theme="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta id="ef-theme-color" name="theme-color" content="#1b1d22" />
+  <link rel="icon" type="image/png" href="/icons/icon-light-256.png" media="(prefers-color-scheme: light)" />
+  <link rel="icon" type="image/png" href="/icons/icon-dark-256.png" media="(prefers-color-scheme: dark)" />
+  <link id="ef-favicon" rel="icon" type="image/png" href="/icons/icon-dark-256.png" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/icons/apple-touch-icon.png" />
+  <title>VOICE HUB // 音声档案终端</title>
+  <script>
+    (function () {
+      try {
+        var pref = localStorage.getItem('vh_theme_v2') || 'system';
+        var nativeSys = (window.__EF_ANDROID_BRIDGE__ && window.__EF_ANDROID_BRIDGE__.getSystemTheme)
+          ? window.__EF_ANDROID_BRIDGE__.getSystemTheme() : '';
+        var sys = (nativeSys === 'dark' || nativeSys === 'light')
+          ? nativeSys
+          : (window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light');
+        var t = (pref === 'light' || pref === 'dark') ? pref : sys;
+        document.documentElement.dataset.theme = t;
+        document.documentElement.style.colorScheme = t;
+        var fav = document.getElementById('ef-favicon');
+        if (fav) fav.setAttribute('href', t === 'light' ? '/icons/icon-light-256.png' : '/icons/icon-dark-256.png');
+        var tc = document.getElementById('ef-theme-color');
+        if (tc) tc.setAttribute('content', t === 'light' ? '#e6e8ec' : '#1b1d22');
+      } catch (e) {}
+    })();
+  </script>
+</head>
+<body>
+  <div id="root"></div>
+  <script type="module" src="/src/main.tsx"></script>
+</body>
+</html>

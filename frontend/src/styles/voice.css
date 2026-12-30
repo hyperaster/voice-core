@@ -1,0 +1,247 @@
+/* VOICE HUB Domain Styles (Builds directly on shared endfield.css) */
+
+@keyframes vhLbSlideNext {
+  from { opacity: 0; transform: translate3d(52px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes vhLbSlidePrev {
+  from { opacity: 0; transform: translate3d(-52px, 0, 0); }
+  to { opacity: 1; transform: translate3d(0, 0, 0); }
+}
+@keyframes vhPopUp {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+.vh-anim-popup { animation: vhPopUp 0.14s ease; }
+.vh-lb-slide-next { animation: vhLbSlideNext 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
+.vh-lb-slide-prev { animation: vhLbSlidePrev 0.22s cubic-bezier(0.22, 1, 0.36, 1); }
+
+/* Responsive Works Grid Densities */
+.vh-works-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(215px, 1fr));
+  gap: 14px;
+  min-width: 0;
+}
+.vh-works-grid.density-comfortable { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
+.vh-works-grid.density-standard { grid-template-columns: repeat(auto-fill, minmax(215px, 1fr)); }
+.vh-works-grid.density-compact { grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+
+/* Mobile Smooth CSS Grid-Row Compact Work Detail Header */
+.vh-work-fixed-head {
+  flex-shrink: 0;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  padding: 14px 22px 0;
+  overflow-x: hidden;
+}
+.vh-work-fixed-head.editing {
+  max-height: calc(100dvh - 54px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+.vh-work-hero {
+  display: flex;
+  gap: 18px;
+  margin-bottom: 12px;
+  align-items: stretch;
+}
+.vh-work-cover-wrap {
+  width: 210px;
+  flex-shrink: 0;
+  aspect-ratio: 4 / 3;
+  align-self: flex-start;
+  background: var(--surface-3);
+  border: 1px solid var(--border);
+  overflow: hidden;
+}
+.vh-work-ops-wrap {
+  margin-top: auto;
+}
+.vh-meta-extra-inner {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+/* Floating Player Open/Close Animations (PC bottom-right & Mobile centered) */
+.vh-fp-fab {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 260;
+  width: 54px;
+  height: 54px;
+  padding: 0;
+  border: 2px solid var(--accent-ui);
+  background: var(--surface);
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52);
+  cursor: pointer;
+  overflow: hidden;
+  transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), border-color 0.15s ease;
+}
+.vh-fp-fab:hover { transform: translateY(-2px) scale(1.03); }
+.vh-fp-fab-badge {
+  position: absolute;
+  right: 3px;
+  bottom: 3px;
+  width: 12px;
+  height: 12px;
+  background: var(--text-3);
+  border: 1px solid #181a1f;
+}
+.vh-fp-fab.playing .vh-fp-fab-badge {
+  background: #f3c704;
+  animation: efPulse 1.2s infinite;
+}
+
+.vh-fp-backdrop {
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 265;
+  background: rgba(0, 0, 0, 0.62);
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.2s ease, visibility 0.2s;
+}
+.vh-fp-backdrop.open {
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+}
+
+.vh-fp-window {
+  position: fixed;
+  right: 20px;
+  bottom: 84px;
+  z-index: 270;
+  width: 372px;
+  max-width: calc(100vw - 24px);
+  background: var(--surface);
+  border: 1px solid var(--border-strong);
+  border-top: 3px solid var(--accent-ui);
+  box-shadow: 0 20px 56px rgba(0, 0, 0, 0.62);
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+  opacity: 0;
+  transform: translateY(14px) scale(0.96);
+  transform-origin: bottom right;
+  visibility: hidden;
+  pointer-events: none;
+  transition: opacity 0.2s ease, transform 0.22s cubic-bezier(0.22, 1, 0.36, 1), visibility 0.2s;
+}
+.vh-fp-window.open {
+  opacity: 1;
+  transform: translateY(0) scale(1);
+  visibility: visible;
+  pointer-events: auto;
+}
+
+/* Hide horizontal scrollbar on media tab strip */
+.vh-hide-sb {
+  scrollbar-width: none;
+}
+.vh-hide-sb::-webkit-scrollbar {
+  display: none;
+}
+
+@media (max-width: 900px) {
+  .vh-works-grid,
+  .vh-works-grid.density-comfortable,
+  .vh-works-grid.density-standard {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .vh-works-grid.density-compact {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 6px;
+  }
+
+  /* Smooth GPU-friendly Grid-Row Mobile Compact Header */
+  .vh-work-fixed-head {
+    padding: 10px 12px 0;
+    overscroll-behavior: none;
+    transition: padding 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .vh-work-hero {
+    gap: 10px;
+    margin-bottom: 8px;
+    transition: margin-bottom 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .vh-work-cover-wrap {
+    width: 100px;
+    transition: width 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+  .vh-meta-extra,
+  .vh-work-ops-wrap {
+    display: grid;
+    grid-template-rows: 1fr;
+    opacity: 1;
+    transition: grid-template-rows 0.22s cubic-bezier(0.22, 1, 0.36, 1), opacity 0.18s ease;
+  }
+  .vh-meta-extra-inner,
+  .vh-work-ops-inner {
+    overflow: hidden;
+    min-height: 0;
+  }
+  .vh-work-fixed-head.compact {
+    padding: 7px 12px 0;
+  }
+  .vh-work-fixed-head.compact .vh-work-hero {
+    margin-bottom: 5px;
+    gap: 9px;
+    align-items: center;
+  }
+  .vh-work-fixed-head.compact .vh-work-cover-wrap {
+    width: 66px;
+  }
+  .vh-work-fixed-head.compact .vh-work-title {
+    font-size: 13px;
+    -webkit-line-clamp: 1;
+  }
+  .vh-work-fixed-head.compact .vh-meta-extra,
+  .vh-work-fixed-head.compact .vh-work-ops-wrap {
+    grid-template-rows: 0fr;
+    opacity: 0;
+    pointer-events: none;
+  }
+  .vh-work-fixed-head.compact .vh-meta-primary {
+    flex-wrap: nowrap;
+    overflow: hidden;
+    white-space: nowrap;
+    gap: 8px;
+  }
+
+  /* Mobile Floating Player: hide FAB when open so it never covers Queue; center window */
+  .vh-fp-fab {
+    right: 14px;
+    bottom: calc(68px + env(safe-area-inset-bottom));
+    width: 48px;
+    height: 48px;
+  }
+  .vh-fp-fab.win-open {
+    opacity: 0;
+    pointer-events: none;
+    transform: scale(0.8);
+  }
+  .vh-fp-backdrop {
+    display: block;
+  }
+  .vh-fp-window {
+    left: 50%;
+    top: 50%;
+    right: auto;
+    bottom: auto;
+    width: calc(100vw - 24px);
+    max-width: 400px;
+    transform-origin: center center;
+    transform: translate(-50%, -46%) scale(0.94);
+  }
+  .vh-fp-window.open {
+    transform: translate(-50%, -50%) scale(1);
+  }
+}

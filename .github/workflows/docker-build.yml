@@ -1,0 +1,245 @@
+name: Build & Push VOICE HUB
+
+on:
+  push:
+    branches: [ main ]
+    tags: [ 'v*' ]
+  workflow_dispatch:
+
+jobs:
+  smoke-test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up Node.js 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Typecheck & build React + TS + Tailwind frontend
+        working-directory: frontend
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+
+      - name: Build local image for smoke test
+        run: docker build -t voice-core:smoke .
+
+      - name: Run container E2E smoke test
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/vh-data \
+            /tmp/vh-lib/CircleDemo/RJ900001/01_SEあり/MP3 \
+            /tmp/vh-lib/CircleDemo/RJ900001/02_SEなし/WAV \
+            /tmp/vh-lib/CircleDemo/RJ900001/Bonus/CG \
+            /tmp/vh-lib/CircleDemo/RJ900001/Bonus/Video \
+            /tmp/vh-lib/CircleDemo/RJ900001/Bonus/Script
+          chmod 777 /tmp/vh-data
+
+          python3 - <<'PY'
+          import struct, wave, zlib
+
+          def make_wav(path):
+              with wave.open(path, 'wb') as w:
+                  w.setnchannels(2)
+                  w.setsampwidth(2)
+                  w.setframerate(44100)
+                  w.writeframes(b'\x00\x00' * 44100 * 2)
+
+          make_wav('/tmp/vh-lib/CircleDemo/RJ900001/01_SEあり/MP3/01_intro.wav')
+          make_wav('/tmp/vh-lib/CircleDemo/RJ900001/02_SEなし/WAV/01_intro.wav')
+          with open('/tmp/vh-lib/CircleDemo/RJ900001/Bonus/Script/script.txt', 'w') as f:
+              f.write('hello script')
+
+          def make_png(path, w=64, h=64):
+              row = b'\x00' + bytes([(x * 3) % 256 for x in range(w * 3)])
+              raw = row * h
+              def chunk(tag, data):
+                  return struct.pack('>I', len(data)) + tag + data + struct.pack('>I', zlib.crc32(tag + data) & 0xffffffff)
+              ihdr = struct.pack('>IIBBBBB', w, h, 8, 2, 0, 0, 0)
+              idat = zlib.compress(raw, 0)
+              with open(path, 'wb') as f:
+                  f.write(b'\x89PNG\r\n\x1a\n' + chunk(b'IHDR', ihdr) + chunk(b'IDAT', idat) + chunk(b'IEND', b''))
+
+          make_png('/tmp/vh-lib/CircleDemo/RJ900001/Bonus/CG/cover_01.png')
+          PY
+
+          docker run -d --name vh-smoke -p 18889:11020 \
+            -v /tmp/vh-data:/data \
+            -v /tmp/vh-lib:/library:ro \
+            voice-core:smoke
+
+          trap 'docker logs vh-smoke || true; docker rm -f vh-smoke || true' EXIT
+
+          python3 - <<'PY'
+          import io, json, time, urllib.parse, urllib.request, urllib.error, zipfile
+
+          BASE = 'http://127.0.0.1:18889'
+          def req(method, path, body=None, token=None, headers=None):
+              hdrs = {}
+              if token:
+                  hdrs['Authorization'] = f'Bearer {token}'
+              if headers:
+                  hdrs.update(headers)
+              data = None
+              if body is not None:
+                  data = json.dumps(body).encode()
+                  hdrs['Content-Type'] = 'application/json'
+              r = urllib.request.Request(BASE + path, data=data, headers=hdrs, method=method)
+              try:
+                  with urllib.request.urlopen(r, timeout=15) as resp:
+                      return resp.status, dict(resp.headers), resp.read()
+              except urllib.error.HTTPError as e:
+                  return e.code, dict(e.headers), e.read()
+
+          for _ in range(30):
+              try:
+                  st, _, raw = req('GET', '/api/health')
+                  if st == 200:
+                      h = json.loads(raw)
+                      assert h['ok'] and h['ffmpeg'] and h['webp_thumbs'] and h['setup_required'] is True, f'Unexpected health: {h}'
+                      print('[OK] Health (first-boot setup_required=True, webp_thumbs=True):', h)
+                      break
+              except Exception:
+                  time.sleep(0.5)
+          else:
+              raise RuntimeError('Server did not become healthy')
+
+          import re as _re
+          st, _, raw = req('GET', '/')
+          html = raw.decode('utf-8')
+          assert st == 200 and 'VOICE HUB' in html
+          vite_assets = _re.findall(r'(?:src|href)="(/assets/[^"]+)"', html)
+          assert len(vite_assets) >= 2, f'Missing Vite assets: {html}'
+          for asset in vite_assets + ['/assets/prts-mask.png']:
+              st, _, raw = req('GET', asset)
+              assert st == 200 and len(raw) > 50, f'Asset {asset} failed: {st}'
+          print('[OK] Static Vite WebUI assets verified:', vite_assets)
+
+          st, _, raw = req('GET', '/api/works')
+          assert st == 401 and json.loads(raw)['setup_required'] is True
+
+          # First-boot admin setup (no default credentials!)
+          st, _, raw = req('POST', '/api/auth/setup', {'username': 'commander', 'password': 'strongpassword123'})
+          assert st == 200, f'Setup failed: {st} {raw}'
+          j = json.loads(raw)
+          tok = j['token']
+          uid = j['user']['id']
+
+          # Repeat setup must be forbidden
+          st, _, _ = req('POST', '/api/auth/setup', {'username': 'hacker', 'password': 'strongpassword123'})
+          assert st == 403
+
+          # Sync user prefs
+          st, _, raw = req('PUT', '/api/auth/prefs', {'prefs': {'libraryLayout': 'waterfall', 'transcodeBitrate': 96}}, token=tok)
+          assert st == 200 and json.loads(raw)['prefs']['libraryLayout'] == 'waterfall'
+
+          # Rename + last-admin guard + RBAC
+          st, _, _ = req('PUT', f'/api/admin/users/{uid}', {'username': 'operator'}, token=tok)
+          assert st == 200
+          st, _, raw = req('GET', '/api/auth/me', token=tok)
+          assert st == 200 and json.loads(raw)['user']['username'] == 'operator'
+          assert json.loads(raw)['prefs']['libraryLayout'] == 'waterfall'
+
+          st, _, _ = req('PUT', f'/api/admin/users/{uid}', {'is_admin': False}, token=tok)
+          assert st == 400
+
+          st, _, raw = req('POST', '/api/admin/users', {'username': 'member1', 'password': 'password123', 'is_admin': False}, token=tok)
+          assert st == 200
+          st, _, raw = req('POST', '/api/auth/login', {'username': 'member1', 'password': 'password123'})
+          mtok = json.loads(raw)['token']
+          st, _, _ = req('GET', '/api/admin/users', token=mtok)
+          assert st == 403
+          print('[OK] First-boot setup, prefs sync, rename, and RBAC verified')
+
+          st, _, _ = req('POST', '/api/admin/scan', {'scrape_missing': False}, token=tok)
+          assert st == 200
+          for _ in range(30):
+              st, _, raw = req('GET', '/api/admin/scan/status', token=tok)
+              s = json.loads(raw)['status']
+              if not s['running']:
+                  break
+              time.sleep(0.3)
+          assert s['discovered'] == 1 and s['added'] == 1, f'Unexpected scan: {s}'
+
+          st, _, raw = req('GET', '/api/works', token=tok)
+          works = json.loads(raw)['works']
+          wid = works[0]['id']
+
+          st, _, raw = req('GET', f'/api/works/{wid}', token=tok)
+          detail = json.loads(raw)
+          media = detail['media']
+          se_modes = {f['se_mode'] for f in media['folders']}
+          assert 'with_se' in se_modes and 'no_se' in se_modes, f'SE classify failed: {se_modes}'
+          assert len(media['image_folders']) == 1 and media['image_folders'][0]['folder'] == 'Bonus/CG'
+          assert len(media['doc_folders']) == 1 and media['doc_folders'][0]['folder'] == 'Bonus/Script'
+
+          tr_path = urllib.parse.quote(media['folders'][0]['tracks'][0]['rel_path'], safe='/')
+          img_path = urllib.parse.quote(media['images'][0]['rel_path'], safe='/')
+
+          st, _, raw = req('GET', f'/api/media/{wid}/{tr_path}', token=tok, headers={'Range': 'bytes=0-1023'})
+          assert st == 206 and len(raw) == 1024
+
+          st, hdrs, raw = req('GET', f'/api/media/{wid}/{tr_path}?transcode=1&bitrate=96', token=tok)
+          ct_mp3 = hdrs.get('Content-Type') or hdrs.get('content-type') or ''
+          assert st == 200 and 'audio/mpeg' in ct_mp3 and len(raw) > 500
+
+          st, hdrs, aac_raw = req('GET', f'/api/media/{wid}/{tr_path}?transcode=1&format=aac&bitrate=128', token=tok)
+          ct_aac = hdrs.get('Content-Type') or hdrs.get('content-type') or ''
+          assert st == 200 and 'audio/aac' in ct_aac and len(aac_raw) > 500 and aac_raw[0] == 0xFF and (aac_raw[1] & 0xF0) == 0xF0, f'AAC transcode failed: {st} {ct_aac} {aac_raw[:8]}'
+
+          st, hdrs, raw = req('GET', f'/api/media/{wid}/{img_path}', token=tok)
+          assert st == 200 and len(raw) > 4000
+
+          st, hdrs, th_raw = req('GET', f'/api/media/{wid}/{img_path}?thumb=1', token=tok)
+          ct = hdrs.get('Content-Type') or hdrs.get('content-type') or ''
+          assert st == 200 and 'image/webp' in ct and th_raw[:4] == b'RIFF' and th_raw[8:12] == b'WEBP', f'Thumb failed: {st} {ct} {th_raw[:16]}'
+
+          st, hdrs, c_raw = req('GET', f'/api/covers/RJ900001?thumb=1', token=tok)
+          ct2 = hdrs.get('Content-Type') or hdrs.get('content-type') or ''
+          assert st == 200 and 'image/webp' in ct2 and c_raw[:4] == b'RIFF' and c_raw[8:12] == b'WEBP', f'Cover thumb failed: {st} {ct2}'
+          print('[OK] WebP thumbnail generation & disk cache verified (cover + gallery)')
+
+          st, _, _ = req('GET', f'/api/works/{wid}/download', token=tok)
+          assert st == 404, f'Expected removed download endpoint to return 404, got {st}'
+          print('[OK] SE classification, grouped folders, Range 206, FFmpeg 96k/AAC transcode, and removed ZIP download verified')
+          PY
+
+  build-and-push:
+    needs: smoke-test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: docker/setup-qemu-action@v3
+
+      - uses: docker/setup-buildx-action@v3
+
+      - name: Login to Docker Hub
+        uses: docker/login-action@v3
+        with:
+          username: ${{ secrets.DOCKERHUB_USERNAME }}
+          password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      - name: Extract image tags
+        id: meta
+        run: |
+          IMAGE="${{ secrets.DOCKERHUB_USERNAME }}/voice-core"
+          TAGS="${IMAGE}:latest,${IMAGE}:v0.6.9"
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            TAGS="${IMAGE}:latest,${IMAGE}:${GITHUB_REF_NAME}"
+          fi
+          echo "tags=${TAGS}" >> "$GITHUB_OUTPUT"
+
+      - name: Build and push multi-arch image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
