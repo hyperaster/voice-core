@@ -17,6 +17,7 @@ interface LightboxProps {
 }
 
 const MAX_SCALE = 6;
+type ViewMode = 'fit-screen' | 'fit-width' | 'actual';
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
@@ -35,7 +36,7 @@ export function Lightbox({ session, onClose }: LightboxProps) {
   const [flipX, setFlipX] = useState(false);
   const [tx, setTx] = useState(0);
   const [ty, setTy] = useState(0);
-  const [mode, setMode] = useState<'fit-screen' | 'fit-width' | 'actual'>('fit-screen');
+  const [preferredMode, setPreferredMode] = useState<ViewMode>('fit-screen');
   const [dragging, setDragging] = useState(false);
   const [swipeOffset, setSwipeOffset] = useState<{ dx: number; active: boolean }>({
     dx: 0,
@@ -45,6 +46,10 @@ export function Lightbox({ session, onClose }: LightboxProps) {
   const vpRef = useRef<HTMLDivElement>(null);
   const imgRef = useRef<HTMLImageElement>(null);
   const stripRef = useRef<HTMLDivElement>(null);
+  const idxRef = useRef(0);
+  const wheelAccumRef = useRef(0);
+  const wheelResetTimerRef = useRef<number | null>(null);
+  const pendingViewResetRef = useRef<ViewMode | null>(null);
 
   const stateRef = useRef({ scale: 1, tx: 0, ty: 0, rotate: 0 });
   stateRef.current = { scale, tx, ty, rotate };
@@ -119,37 +124,41 @@ export function Lightbox({ session, onClose }: LightboxProps) {
     [getBounds],
   );
 
-  const resetTransform = useCallback(() => {
+  const resetTransform = useCallback((nextMode: ViewMode) => {
     setScale(1);
     setRotate(0);
     setFlipX(false);
     setTx(0);
     setTy(0);
-    setMode('fit-screen');
     setSwipeOffset({ dx: 0, active: false });
+    pendingViewResetRef.current = nextMode === 'fit-screen' ? null : nextMode;
   }, []);
 
   useEffect(() => {
     if (!session) return;
-    setIdx(Math.max(0, Math.min(session.startIdx, session.images.length - 1)));
+    const startIdx = Math.max(0, Math.min(session.startIdx, session.images.length - 1));
+    idxRef.current = startIdx;
+    setIdx(startIdx);
     setSlideDir(0);
     setSlideKey(k => k + 1);
     setLoadErr(false);
-    resetTransform();
+    setPreferredMode('fit-screen');
+    resetTransform('fit-screen');
   }, [session, resetTransform]);
 
   const goTo = useCallback(
     (nextRaw: number, dir: -1 | 0 | 1 = 0) => {
       if (!total) return;
       const next = ((nextRaw % total) + total) % total;
+      idxRef.current = next;
       setIdx(next);
       setSlideDir(dir);
       setSlideKey(k => k + 1);
       setSwitching(true);
       setLoadErr(false);
-      resetTransform();
+      resetTransform(preferredMode);
     },
-    [total, resetTransform],
+    [total, preferredMode, resetTransform],
   );
 
   // Scroll active thumb into center within the strip only (never scroll outer document)
@@ -166,8 +175,7 @@ export function Lightbox({ session, onClose }: LightboxProps) {
   }, [session, idx]);
 
   const applyViewMode = useCallback(
-    (nextMode: 'fit-screen' | 'fit-width' | 'actual') => {
-      setMode(nextMode);
+    (nextMode: ViewMode) => {
       if (nextMode === 'fit-screen') {
         setScale(1);
         setTx(0);
@@ -197,6 +205,17 @@ export function Lightbox({ session, onClose }: LightboxProps) {
     [getBounds],
   );
 
+  const selectViewMode = useCallback(
+    (nextMode: ViewMode) => {
+      setPreferredMode(nextMode);
+      const img = imgRef.current;
+      pendingViewResetRef.current =
+        img && img.complete && img.naturalWidth > 0 ? null : nextMode;
+      applyViewMode(nextMode);
+    },
+    [applyViewMode],
+  );
+
   /**
    * Smart double-tap zoom:
    * - Portrait / tall images: exact fit-width scale (fills screen edge-to-edge horizontally, maxTx = 0)
@@ -205,6 +224,7 @@ export function Lightbox({ session, onClose }: LightboxProps) {
    */
   const triggerDoubleTapZoom = useCallback(
     (clientX: number, clientY: number) => {
+      pendingViewResetRef.current = null;
       const { scale: curScale, rotate: curRotate } = stateRef.current;
       if (curScale > 1.05) {
         applyViewMode('fit-screen');
@@ -220,19 +240,15 @@ export function Lightbox({ session, onClose }: LightboxProps) {
       const fitHeightScale = b1.vpH / b1.dispH;
 
       let targetScale: number;
-      let nextMode: 'fit-width' | 'actual' = 'fit-width';
       if (fitWidthScale >= 1.12) {
         // Tall / portrait image -> fill viewport width edge-to-edge (locks horizontal axis)
         targetScale = Math.min(MAX_SCALE, fitWidthScale);
-        nextMode = 'fit-width';
       } else if (fitHeightScale >= 1.12) {
         // Landscape image -> fill viewport height meaningfully
         targetScale = clamp(fitHeightScale, 1.6, 3.2);
-        nextMode = 'actual';
       } else {
         // Aspect ratio nearly identical to viewport -> smooth 2x detail zoom
         targetScale = 2.0;
-        nextMode = 'actual';
       }
 
       const rect = vp.getBoundingClientRect();
@@ -243,7 +259,6 @@ export function Lightbox({ session, onClose }: LightboxProps) {
       const targetTx = bounds.maxTx === 0 ? 0 : clamp(-cx * (targetScale - 1), -bounds.maxTx, bounds.maxTx);
       const targetTy = bounds.maxTy === 0 ? 0 : clamp(-cy * (targetScale - 1), -bounds.maxTy, bounds.maxTy);
 
-      setMode(nextMode);
       setScale(targetScale);
       setTx(targetTx);
       setTy(targetTy);
@@ -253,12 +268,12 @@ export function Lightbox({ session, onClose }: LightboxProps) {
 
   const updateScaleClamped = useCallback(
     (nextRawScale: number) => {
+      pendingViewResetRef.current = null;
       const next = clamp(nextRawScale, 1, MAX_SCALE);
       if (next <= 1.02) {
         setScale(1);
         setTx(0);
         setTy(0);
-        setMode('fit-screen');
         return;
       }
       const clamped = clampOffsets(stateRef.current.tx, stateRef.current.ty, next, stateRef.current.rotate);
@@ -319,17 +334,50 @@ export function Lightbox({ session, onClose }: LightboxProps) {
     return () => window.removeEventListener('keydown', onKey);
   }, [session, idx, goTo, onClose, rotateBy, stepScaleBy25]);
 
-  // Non-passive wheel zoom listener (25% linear steps)
+  // Non-passive wheel listener: Ctrl/Meta zooms, plain wheel switches images.
   useEffect(() => {
     const vp = vpRef.current;
     if (!session || !vp) return;
+    const clearWheelAccum = () => {
+      wheelAccumRef.current = 0;
+      if (wheelResetTimerRef.current !== null) {
+        window.clearTimeout(wheelResetTimerRef.current);
+        wheelResetTimerRef.current = null;
+      }
+    };
     const onWheel = (e: WheelEvent) => {
       e.preventDefault();
-      stepScaleBy25(e.deltaY < 0 ? 1 : -1);
+      if (e.ctrlKey || e.metaKey) {
+        clearWheelAccum();
+        stepScaleBy25(e.deltaY < 0 ? 1 : -1);
+        return;
+      }
+      if (e.deltaY === 0 || total <= 1) return;
+      if (e.deltaMode !== 0 || Math.abs(e.deltaY) >= 50) {
+        clearWheelAccum();
+        goTo(idxRef.current + (e.deltaY > 0 ? 1 : -1));
+        return;
+      }
+      wheelAccumRef.current += e.deltaY;
+      if (wheelResetTimerRef.current !== null) {
+        window.clearTimeout(wheelResetTimerRef.current);
+      }
+      wheelResetTimerRef.current = window.setTimeout(() => {
+        wheelAccumRef.current = 0;
+        wheelResetTimerRef.current = null;
+      }, 140);
+      if (Math.abs(wheelAccumRef.current) >= 65) {
+        const dir = wheelAccumRef.current > 0 ? 1 : -1;
+        clearWheelAccum();
+        goTo(idxRef.current + dir);
+      }
     };
     vp.addEventListener('wheel', onWheel, { passive: false });
-    return () => vp.removeEventListener('wheel', onWheel);
-  }, [session, stepScaleBy25]);
+    return () => {
+      vp.removeEventListener('wheel', onWheel);
+      clearWheelAccum();
+    };
+  }, [session, total, goTo, stepScaleBy25]);
 
   // Mouse pan move/up listeners with strict bounds clamping
   useEffect(() => {
@@ -428,22 +476,22 @@ export function Lightbox({ session, onClose }: LightboxProps) {
             </span>
             <button
               type="button"
-              onClick={() => applyViewMode('fit-screen')}
-              className={lbBtnCls(mode === 'fit-screen')}
+              onClick={() => selectViewMode('fit-screen')}
+              className={lbBtnCls(preferredMode === 'fit-screen')}
             >
               适应
             </button>
             <button
               type="button"
-              onClick={() => applyViewMode('fit-width')}
-              className={lbBtnCls(mode === 'fit-width')}
+              onClick={() => selectViewMode('fit-width')}
+              className={lbBtnCls(preferredMode === 'fit-width')}
             >
               铺满宽
             </button>
             <button
               type="button"
-              onClick={() => applyViewMode('actual')}
-              className={lbBtnCls(mode === 'actual')}
+              onClick={() => selectViewMode('actual')}
+              className={lbBtnCls(preferredMode === 'actual')}
             >
               1:1
             </button>
@@ -530,6 +578,7 @@ export function Lightbox({ session, onClose }: LightboxProps) {
         onTouchMove={e => {
           if (dragRef.current.edgeBlocked) return;
           if (e.touches.length === 2 && dragRef.current.pinchDist > 0) {
+            pendingViewResetRef.current = null;
             const d = Math.hypot(
               e.touches[0].clientX - e.touches[1].clientX,
               e.touches[0].clientY - e.touches[1].clientY,
@@ -540,7 +589,6 @@ export function Lightbox({ session, onClose }: LightboxProps) {
               setScale(1);
               setTx(0);
               setTy(0);
-              setMode('fit-screen');
               return;
             }
             const midX = (e.touches[0].clientX + e.touches[1].clientX) / 2;
@@ -719,6 +767,11 @@ export function Lightbox({ session, onClose }: LightboxProps) {
               onLoad={() => {
                 setSwitching(false);
                 setLoadErr(false);
+                const pendingMode = pendingViewResetRef.current;
+                if (pendingMode) {
+                  pendingViewResetRef.current = null;
+                  window.requestAnimationFrame(() => applyViewMode(pendingMode));
+                }
               }}
               onError={() => {
                 setSwitching(false);

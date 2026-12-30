@@ -209,7 +209,7 @@ export function CollectionsPage({
   const handleDeleteCollection = async () => {
     if (isBuiltin) return;
     const ok = await confirm({
-      title: '删除收藏夹',
+      title: 'COLLECTION // 删除收藏夹',
       message: `将删除收藏夹「${curCustom?.name || ''}」，不会删除音声文件本身。`,
       confirmLabel: '确认删除',
       danger: true,
@@ -232,10 +232,10 @@ export function CollectionsPage({
     const isProgressTab = activeId === 'listening' || activeId === 'listened';
     const ok = await confirm({
       title: isFavTab
-        ? '移出默认收藏'
+        ? 'COLLECTION // 移出默认收藏'
         : isProgressTab
-          ? '移出所选记录'
-          : '移出收藏夹作品',
+          ? 'COLLECTION // 移出所选记录'
+          : 'COLLECTION // 移出收藏作品',
       message: isFavTab
         ? `将取消收藏所选 ${ids.length} 部专辑，不会删除本地音声文件。`
         : isProgressTab
@@ -337,14 +337,14 @@ export function CollectionsPage({
         desc="按专辑维度管理收藏、在听、已听与自定义收藏夹，同步记录各专辑播放进度。"
         actions={
           <form onSubmit={handleCreate} className="flex gap-2 items-center w-full sm:w-auto">
-            <input
-              type="text"
+            <Field
+              aria-label="新建收藏夹名称"
               value={newName}
               onChange={e => setNewName(e.target.value)}
               placeholder="新建专辑收藏夹名称..."
               maxLength={64}
               required
-              className="flex-1 min-w-0 sm:w-[210px] h-[36px] px-3 border border-[var(--border-strong)] bg-[var(--surface-2)] text-[var(--text)] text-[13px] outline-none focus:border-[var(--accent-ui)]"
+              className="flex-1 min-w-0 sm:w-[210px]"
             />
             <Button type="submit" variant="accent" disabled={creating}>
               {creating ? '创建中...' : '+ 新建收藏夹'}
