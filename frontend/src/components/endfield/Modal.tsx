@@ -99,12 +99,12 @@ export function Modal({
           </div>
         </div>
 
-        <div className="p-4 sm:p-5 bg-[var(--bg)] overflow-y-auto overscroll-contain flex-1 flex flex-col gap-4">
+        <div className={`${footer ? 'p-4 sm:p-5' : 'p-4 pb-[calc(16px+env(safe-area-inset-bottom))] sm:p-5'} bg-[var(--bg)] overflow-y-auto overscroll-contain flex-1 flex flex-col gap-4`}>
           {children}
         </div>
 
         {footer && (
-          <div className="flex items-center gap-2.5 px-4 py-3 sm:px-5 sm:py-3.5 border-t border-[var(--border-strong)] bg-[var(--surface)] shrink-0">
+          <div className="flex items-center gap-2.5 px-4 pt-3 pb-[calc(12px+env(safe-area-inset-bottom))] sm:px-5 sm:py-3.5 border-t border-[var(--border-strong)] bg-[var(--surface)] shrink-0">
             {footer}
           </div>
         )}

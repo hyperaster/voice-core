@@ -44,6 +44,8 @@ interface LibraryPageProps {
   onReshuffle: () => void;
   onOpenWork: (workId: number) => void;
   onToggleFavorite: (w: WorkSummary) => void;
+  onBatchFavorite: (ids: number[]) => Promise<void> | void;
+  onBatchStatus: (ids: number[], status: 'listened' | '') => Promise<void> | void;
 }
 
 export function LibraryPage({
@@ -62,8 +64,13 @@ export function LibraryPage({
   onReshuffle,
   onOpenWork,
   onToggleFavorite,
+  onBatchFavorite,
+  onBatchStatus,
 }: LibraryPageProps) {
   const [searchDraft, setSearchDraft] = useState(filters.q);
+  const [batchMode, setBatchMode] = useState(false);
+  const [selectedIds, setSelectedIds] = useState<Set<number>>(new Set());
+  const [batchBusy, setBatchBusy] = useState(false);
   const sentinelRef = useRef<HTMLDivElement>(null);
   const pageSize = Number(prefs.pageSize) || 30;
   const totalPages = Math.max(1, Math.ceil(total / pageSize));
@@ -84,6 +91,56 @@ export function LibraryPage({
     }, 260);
     return () => window.clearTimeout(id);
   }, [searchDraft, filters.q, onChangeFilters]);
+
+  // Keep batch selection in sync when the visible works list changes
+  useEffect(() => {
+    setSelectedIds(prev => {
+      const visible = new Set(works.map(w => w.id));
+      const next = new Set<number>();
+      for (const id of prev) if (visible.has(id)) next.add(id);
+      return next.size === prev.size ? prev : next;
+    });
+  }, [works]);
+
+  const toggleBatchMode = () => {
+    setBatchMode(prev => {
+      if (prev) setSelectedIds(new Set());
+      return !prev;
+    });
+  };
+
+  const toggleSelectedId = (id: number) => {
+    setSelectedIds(prev => {
+      const next = new Set(prev);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
+
+  const handleBatchFavorite = async () => {
+    if (batchBusy) return;
+    const ids = Array.from(selectedIds);
+    if (!ids.length) return;
+    setBatchBusy(true);
+    try {
+      await onBatchFavorite(ids);
+    } finally {
+      setBatchBusy(false);
+    }
+  };
+
+  const handleBatchStatus = async (status: 'listened' | '') => {
+    if (batchBusy) return;
+    const ids = Array.from(selectedIds);
+    if (!ids.length) return;
+    setBatchBusy(true);
+    try {
+      await onBatchStatus(ids, status);
+    } finally {
+      setBatchBusy(false);
+    }
+  };
 
   // Waterfall infinite scroll observer
   useEffect(() => {
@@ -241,7 +298,7 @@ export function LibraryPage({
           />
           <Dropdown
             size="sm"
-            className="max-w-[190px]"
+            className="max-w-full sm:max-w-[190px]"
             options={circleOpts}
             value={filters.circle}
             active={Boolean(filters.circle)}
@@ -249,7 +306,7 @@ export function LibraryPage({
           />
           <Dropdown
             size="sm"
-            className="max-w-[190px]"
+            className="max-w-full sm:max-w-[190px]"
             options={vaOpts}
             value={filters.va}
             active={Boolean(filters.va)}
@@ -257,7 +314,7 @@ export function LibraryPage({
           />
           <Dropdown
             size="sm"
-            className="max-w-[190px]"
+            className="max-w-full sm:max-w-[190px]"
             options={tagOpts}
             value={filters.tag}
             active={Boolean(filters.tag)}
@@ -296,19 +353,81 @@ export function LibraryPage({
             UNPLAYED
           </button>
 
-          <Button
-            variant="outline"
-            size="sm"
-            className="ml-auto shrink-0"
-            onClick={() => {
-              setSearchDraft('');
-              onResetFilters();
-            }}
-          >
-            重置筛选
-          </Button>
+          <div className="ml-auto shrink-0 flex items-center gap-1.5">
+            <Button
+              size="sm"
+              variant={batchMode ? 'accent' : 'outline'}
+              onClick={toggleBatchMode}
+            >
+              {batchMode ? '退出批量管理' : '批量管理'}
+            </Button>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                setSearchDraft('');
+                onResetFilters();
+              }}
+            >
+              重置筛选
+            </Button>
+          </div>
         </div>
       </div>
+
+      {batchMode && (
+        <div className="ef-anim-page flex items-center justify-between gap-2 flex-wrap px-3 py-2 bg-[var(--surface-2)] border border-[var(--border-strong)]">
+          <span className="ef-mono text-[11.5px] font-extrabold text-[var(--accent-tag-fg)]">
+            已选 {selectedIds.size} 部
+          </span>
+          <div className="flex flex-wrap items-center gap-1.5">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                if (selectedIds.size === works.length) setSelectedIds(new Set());
+                else setSelectedIds(new Set(works.map(w => w.id)));
+              }}
+            >
+              全选
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={batchBusy || selectedIds.size === 0}
+              onClick={() => void handleBatchFavorite()}
+            >
+              批量收藏
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={batchBusy || selectedIds.size === 0}
+              onClick={() => void handleBatchStatus('listened')}
+            >
+              批量标为已听
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={batchBusy || selectedIds.size === 0}
+              onClick={() => void handleBatchStatus('')}
+            >
+              批量标为未听
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setBatchMode(false);
+                setSelectedIds(new Set());
+              }}
+            >
+              取消
+            </Button>
+          </div>
+        </div>
+      )}
 
       {/* Works Grid */}
       {works.length === 0 ? (
@@ -326,7 +445,10 @@ export function LibraryPage({
               key={w.id}
               work={w}
               prefs={prefs}
+              batchMode={batchMode}
+              batchSelected={selectedIds.has(w.id)}
               onOpen={onOpenWork}
+              onToggleBatch={toggleSelectedId}
               onToggleFavorite={onToggleFavorite}
             />
           ))}

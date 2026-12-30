@@ -502,3 +502,12 @@
     clip-path: none;
   }
 }
+
+/* Hide scrollbars for mobile horizontal scroll strips (Scheme 10C) */
+.ef-hide-sb {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.ef-hide-sb::-webkit-scrollbar {
+  display: none;
+}

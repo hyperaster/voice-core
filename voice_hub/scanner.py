@@ -39,6 +39,17 @@ def natural_key(s: str) -> list[tuple[int, Any]]:
     return out
 
 
+def rel_path_natural_key(
+    rel_path: str,
+) -> tuple[list[list[tuple[int, Any]]], list[tuple[int, Any]], str]:
+    """Natural sort key for a relative path: directories, then stem, then extension."""
+    norm = rel_path.replace("\\", "/")
+    dir_part, _, base = norm.rpartition("/")
+    dir_parts = [p for p in dir_part.split("/") if p] if dir_part else []
+    stem, ext = os.path.splitext(base)
+    return ([natural_key(p) for p in dir_parts], natural_key(stem.strip()), ext.lower())
+
+
 def _should_skip_dir(name: str) -> bool:
     low = name.lower()
     return low.startswith(".") or low in ("@eadir", "#recycle", "__macosx")
@@ -472,15 +483,15 @@ def build_work_media(work_dir: str) -> dict[str, Any]:
                 }
             )
 
-    images.sort(key=lambda x: natural_key(x["rel_path"]))
-    videos.sort(key=lambda x: natural_key(x["rel_path"]))
-    docs.sort(key=lambda x: natural_key(x["rel_path"]))
+    images.sort(key=lambda x: rel_path_natural_key(x["rel_path"]))
+    videos.sort(key=lambda x: rel_path_natural_key(x["rel_path"]))
+    docs.sort(key=lambda x: rel_path_natural_key(x["rel_path"]))
 
     # Classify audio folders by Format (MP3/WAV/FLAC/...) & SE mode (with_se / low_se / no_se / standard)
     raw_classified: list[tuple[str, list[dict[str, Any]], str, str, bool]] = []
     has_se_variants = False
     for fname, tracks in folder_tracks.items():
-        tracks.sort(key=lambda x: natural_key(x["rel_path"]))
+        tracks.sort(key=lambda x: rel_path_natural_key(x["rel_path"]))
         fmt, se_mode, is_bonus = _classify_audio_folder(fname, tracks)
         if se_mode in ("no_se", "low_se", "with_se"):
             has_se_variants = True

@@ -523,6 +523,81 @@ function VoiceHubWorkspace({
     [syncWorkFavorite, toast, onBumpStats],
   );
 
+  const handleBatchFavorite = useCallback(
+    async (ids: number[]) => {
+      if (!ids.length) return;
+      try {
+        for (let i = 0; i < ids.length; i += 8) {
+          await Promise.all(
+            ids.slice(i, i + 8).map(id => voiceApi.updateWorkState(id, { favorite: true })),
+          );
+        }
+        const idSet = new Set(ids);
+        setWorks(prev => prev.map(w => (idSet.has(w.id) ? { ...w, favorite: true } : w)));
+        ids.forEach(id => syncWorkFavorite(id, true));
+        onBumpStats();
+        setColRefresh(c => c + 1);
+        toast(`已收藏 ${ids.length} 部音声专辑`);
+      } catch (e) {
+        toast(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [onBumpStats, syncWorkFavorite, toast],
+  );
+
+  const handleBatchStatus = useCallback(
+    async (ids: number[], status: 'listened' | '') => {
+      if (!ids.length) return;
+      try {
+        for (let i = 0; i < ids.length; i += 8) {
+          await Promise.all(
+            ids.slice(i, i + 8).map(id =>
+              status === 'listened'
+                ? voiceApi.updateWorkState(id, { play_status: 'listened' })
+                : voiceApi.updateWorkState(id, {
+                    play_status: '',
+                    last_track: '',
+                    position_sec: 0,
+                  }),
+            ),
+          );
+        }
+        const idSet = new Set(ids);
+        if (status === 'listened') {
+          setWorks(prev =>
+            prev.map(w => (idSet.has(w.id) ? { ...w, play_status: 'listened' } : w)),
+          );
+        } else {
+          player.resetIfWorkMatches(idSet);
+          setWorks(prev =>
+            prev.map(w =>
+              idSet.has(w.id)
+                ? { ...w, play_status: '', last_track: '', position_sec: 0 }
+                : w,
+            ),
+          );
+        }
+        onBumpStats();
+        void loadFacets(filtersRef.current);
+        setColRefresh(c => c + 1);
+        void loadWorks(
+          prefs.libraryLayout === 'waterfall' ? 1 : page,
+          false,
+          filtersRef.current,
+          pageSizeRef.current,
+        );
+        toast(
+          status === 'listened'
+            ? `已将 ${ids.length} 部作品标为已听`
+            : `已将 ${ids.length} 部作品标为未听`,
+        );
+      } catch (e) {
+        toast(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [loadFacets, loadWorks, onBumpStats, page, player, prefs.libraryLayout, toast],
+  );
+
   const handleCloseWork = useCallback(() => setOpenWorkId(null), []);
   const handleJumpFilter = useCallback(
     (patch: { circle?: string; va?: string; tag?: string }) => {
@@ -628,7 +703,7 @@ function VoiceHubWorkspace({
   return (
     <AppShell
       brandTitle="VOICE HUB"
-      brandVersion="V0.6.9"
+      brandVersion="V0.7.0"
       brandSub="ENDFIELD // ACOUSTIC ARCHIVE TERMINAL"
       navItems={NAV_ITEMS}
       activeTab={activeTab}
@@ -691,6 +766,8 @@ function VoiceHubWorkspace({
           onReshuffle={handleReshuffle}
           onOpenWork={setOpenWorkId}
           onToggleFavorite={handleToggleFavorite}
+          onBatchFavorite={handleBatchFavorite}
+          onBatchStatus={handleBatchStatus}
         />
       )}
 

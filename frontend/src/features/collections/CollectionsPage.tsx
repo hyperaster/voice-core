@@ -323,7 +323,7 @@ export function CollectionsPage({
         idx="COL"
         title={panelTitle}
         headRight={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center justify-end gap-1.5">
             {isBuiltin && (
               <Button
                 variant={batchMode ? 'danger' : 'topbar'}
@@ -381,7 +381,7 @@ export function CollectionsPage({
                 disabled={selectedIds.size === 0}
                 onClick={handleBatchConfirm}
               >
-                删除所选
+                移出所选
               </Button>
               <Button
                 variant="outline"
