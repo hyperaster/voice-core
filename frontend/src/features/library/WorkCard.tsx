@@ -235,7 +235,7 @@ export function WorkCard({
           </div>
         )}
 
-        {(prefs.showBadges || canRemoveCustom) && (
+        {(prefs.showBadges || (canRemoveCustom && !batchMode)) && (
           <div className="mt-auto pt-1.5 border-t border-[var(--border)] flex flex-wrap items-center justify-between gap-x-1.5 gap-y-1 ef-mono text-[10px] sm:text-[10.5px] leading-tight text-[var(--text-3)]">
             {prefs.showBadges && (
               <span className="inline-flex items-center gap-x-1.5 sm:gap-x-2 shrink-0 tabular-nums">
@@ -255,7 +255,7 @@ export function WorkCard({
                 )}
               </span>
             )}
-            {canRemoveCustom ? (
+            {canRemoveCustom && !batchMode ? (
               <Button
                 variant="danger"
                 size="sm"

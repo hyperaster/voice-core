@@ -50,7 +50,7 @@ export function MediaPreviewModal({ session, ffmpeg, onClose }: MediaPreviewModa
       aria-modal="true"
       className="ef-anim-fade fixed inset-0 z-[300] w-screen h-[100dvh] bg-[var(--bg)] text-[var(--text)] flex flex-col overflow-hidden"
     >
-      <div className="flex items-center justify-between gap-2 px-3 py-2 bg-[var(--panel-head-bg)] text-[var(--panel-head-fg)] border-b border-[var(--panel-head-border)] shrink-0">
+      <div className="flex items-center justify-between gap-2 px-3 pb-2 pt-[max(8px,env(safe-area-inset-top))] bg-[var(--panel-head-bg)] text-[var(--panel-head-fg)] border-b border-[var(--panel-head-border)] shrink-0">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <span className="ef-mono text-[11px] font-extrabold px-2 py-0.5 bg-[#f3c704] text-[#181a1f] shrink-0">
             DOC
@@ -60,7 +60,7 @@ export function MediaPreviewModal({ session, ffmpeg, onClose }: MediaPreviewModa
         <CloseRedButton onClick={onClose} />
       </div>
 
-      <div className="flex-1 min-h-0 overflow-auto overscroll-contain flex items-start justify-center p-3 sm:p-5 bg-[var(--bg)]">
+      <div className="flex-1 min-h-0 overflow-auto overscroll-contain flex items-start justify-center px-3 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] sm:px-5 sm:pt-5 sm:pb-5 bg-[var(--bg)]">
         <pre className="w-full max-w-[960px] mx-auto my-0 p-5 bg-[var(--surface)] border border-[var(--border-strong)] text-[var(--text)] whitespace-pre-wrap break-words text-[13.5px] leading-[1.8]">
           {session.content}
         </pre>

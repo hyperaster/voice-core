@@ -50,6 +50,15 @@ def safe_join(root: str, rel: str) -> Optional[str]:
     return None
 
 
+def _path_within(root: str, path: str) -> bool:
+    try:
+        real_root = os.path.realpath(root)
+        real_path = os.path.realpath(path)
+        return os.path.commonpath((real_root, real_path)) == real_root
+    except (OSError, ValueError):
+        return False
+
+
 def _parse_int(raw: str, default: int = 0) -> int:
     try:
         value = int(raw.strip())
@@ -543,6 +552,12 @@ class VoiceHubHandler(BaseHTTPRequestHandler):
             return None
         return u
 
+    def _allow_methods(self, method: str, allowed: tuple[str, ...]) -> bool:
+        if method in allowed:
+            return True
+        self._send_json(405, {"error": "method not allowed"})
+        return False
+
     @staticmethod
     def _public_user(u: dict[str, Any]) -> dict[str, Any]:
         return {
@@ -585,6 +600,8 @@ class VoiceHubHandler(BaseHTTPRequestHandler):
         try:
             # Public endpoints
             if path == "/api/health":
+                if not self._allow_methods(method, ("GET", "HEAD")):
+                    return
                 st = self.server.store.get_stats(0)
                 self._send_json(
                     200,
@@ -602,6 +619,8 @@ class VoiceHubHandler(BaseHTTPRequestHandler):
                 return
 
             if path == "/api/auth/status":
+                if not self._allow_methods(method, ("GET", "HEAD")):
+                    return
                 self._send_json(
                     200,
                     {
@@ -638,6 +657,8 @@ class VoiceHubHandler(BaseHTTPRequestHandler):
                 return
 
             # Static WebUI
+            if not self._allow_methods(method, ("GET", "HEAD")):
+                return
             self._handle_static(path)
         except OverflowError as e:
             if not getattr(self, "_headers_sent", False):
@@ -650,6 +671,8 @@ class VoiceHubHandler(BaseHTTPRequestHandler):
         self, method: str, path: str, qs: dict[str, list[str]]
     ) -> None:
         if path == "/api/auth/me":
+            if not self._allow_methods(method, ("GET", "HEAD")):
+                return
             u = self._require_user()
             if u:
                 self._send_json(
@@ -697,6 +720,8 @@ class VoiceHubHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/stats":
+            if not self._allow_methods(method, ("GET", "HEAD")):
+                return
             u = self._require_user()
             if u:
                 self._send_json(
@@ -710,6 +735,8 @@ class VoiceHubHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/facets":
+            if not self._allow_methods(method, ("GET", "HEAD")):
+                return
             u = self._require_user()
             if u:
                 def fq1(key: str) -> str:
@@ -724,7 +751,10 @@ class VoiceHubHandler(BaseHTTPRequestHandler):
                     tag=fq1("tag"),
                     favorite_only=fq1("favorite") in ("1", "true"),
                     play_status=fq1("status"),
-                    hide_played=fq1("hide_played") in ("1", "true"),
+                    hide_played=(
+                        fq1("hide_played") in ("1", "true")
+                        or fq1("hide_listened") in ("1", "true")
+                    ),
                     subtitle_only=fq1("subtitle") in ("1", "true"),
                     age_rating=fq1("age_rating"),
                     playlist_id=_parse_int(fq1("playlist_id"), 0),
@@ -733,6 +763,8 @@ class VoiceHubHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/works":
+            if not self._allow_methods(method, ("GET", "HEAD")):
+                return
             u = self._require_user()
             if u:
                 self._handle_works_list(u, qs)
@@ -757,6 +789,8 @@ class VoiceHubHandler(BaseHTTPRequestHandler):
             return
 
         if path.startswith("/api/covers/"):
+            if not self._allow_methods(method, ("GET", "HEAD")):
+                return
             u = self._require_user()
             if u:
                 rj = unquote(path[len("/api/covers/") :].strip("/"))
@@ -765,6 +799,14 @@ class VoiceHubHandler(BaseHTTPRequestHandler):
                     self._send_text(404, "not found")
                     return
                 target = work["cover_path"]
+                covers_root = os.path.join(self.server.store.data_dir, "covers")
+                if not (
+                    _path_within(work["dir_path"], target)
+                    or _path_within(covers_root, target)
+                ):
+                    self._send_text(403, "forbidden")
+                    return
+                target = os.path.realpath(target)
                 cc = "public, max-age=3600, must-revalidate"
                 if qs.get("thumb") == ["1"]:
                     w = _parse_int((qs.get("w") or ["480"])[0], 480)
@@ -862,6 +904,8 @@ class VoiceHubHandler(BaseHTTPRequestHandler):
             return
 
         if path == "/api/admin/scan/status":
+            if not self._allow_methods(method, ("GET", "HEAD")):
+                return
             u = self._require_admin()
             if u:
                 self._send_json(200, {"status": self.server.scan_mgr.status()})
@@ -898,7 +942,21 @@ class VoiceHubHandler(BaseHTTPRequestHandler):
                 if method != "POST":
                     self._send_json(405, {"error": "method not allowed"})
                     return
+                body, err = self._read_json()
+                if err or body is None:
+                    self._send_json(400, {"error": err or "请求格式错误"})
+                    return
                 cfg = self.server.store.get_settings()
+                for key in (
+                    "ntfy_host",
+                    "ntfy_base",
+                    "ntfy_topic",
+                    "ntfy_token",
+                    "public_url",
+                    "ntfy_enabled",
+                ):
+                    if key in body:
+                        cfg[key] = body[key]
                 try:
                     detail = ntfy.push_card(
                         cfg,
@@ -1002,7 +1060,7 @@ class VoiceHubHandler(BaseHTTPRequestHandler):
         )
 
     def _handle_change_own_username(self, method: str, u: dict[str, Any]) -> None:
-        if method not in ("PUT", "POST"):
+        if method != "POST":
             self._send_json(405, {"error": "method not allowed"})
             return
         body, err = self._read_json()
@@ -1038,7 +1096,10 @@ class VoiceHubHandler(BaseHTTPRequestHandler):
             tag=q1("tag"),
             favorite_only=q1("favorite") in ("1", "true"),
             play_status=q1("status"),
-            hide_played=q1("hide_played") in ("1", "true"),
+            hide_played=(
+                q1("hide_played") in ("1", "true")
+                or q1("hide_listened") in ("1", "true")
+            ),
             subtitle_only=q1("subtitle") in ("1", "true"),
             age_rating=q1("age_rating"),
             playlist_id=pl_id,
@@ -1102,7 +1163,10 @@ class VoiceHubHandler(BaseHTTPRequestHandler):
                         age_rating=age_rating,
                     )
                 except ValueError as e:
-                    self._send_json(400, {"error": str(e)})
+                    if str(e) == "作品不存在":
+                        self._send_json(404, {"error": str(e)})
+                    else:
+                        self._send_json(400, {"error": str(e)})
                     return
                 work = self.server.store.get_work_by_id(wid, u["id"])
                 self._send_json(200, {"ok": True, "work": work})
@@ -1112,6 +1176,9 @@ class VoiceHubHandler(BaseHTTPRequestHandler):
 
         sub = parts[1]
         if sub == "state":
+            if len(parts) != 2:
+                self._send_json(404, {"error": "not found"})
+                return
             if method != "PUT":
                 self._send_json(405, {"error": "method not allowed"})
                 return
@@ -1178,34 +1245,41 @@ class VoiceHubHandler(BaseHTTPRequestHandler):
             self._send_json(400, {"error": "无效的歌单 ID"})
             return
 
-        if len(parts) == 1 and method == "PUT":
-            body, err = self._read_json()
-            if err or body is None:
-                self._send_json(400, {"error": err or "格式错误"})
+        if len(parts) == 1:
+            if method == "PUT":
+                body, err = self._read_json()
+                if err or body is None:
+                    self._send_json(400, {"error": err or "格式错误"})
+                    return
+                try:
+                    pl = self.server.store.rename_playlist(
+                        u["id"], pl_id, str(body.get("name", ""))
+                    )
+                except NotFoundError as e:
+                    self._send_json(404, {"error": str(e)})
+                    return
+                except ValueError as e:
+                    self._send_json(400, {"error": str(e)})
+                    return
+                self._send_json(200, {"ok": True, "playlist": pl})
                 return
-            try:
-                pl = self.server.store.rename_playlist(
-                    u["id"], pl_id, str(body.get("name", ""))
-                )
-            except NotFoundError as e:
-                self._send_json(404, {"error": str(e)})
+
+            if method == "DELETE":
+                try:
+                    self.server.store.delete_playlist(u["id"], pl_id)
+                except NotFoundError as e:
+                    self._send_json(404, {"error": str(e)})
+                    return
+                self._send_json(200, {"ok": True})
                 return
-            except ValueError as e:
-                self._send_json(400, {"error": str(e)})
-                return
-            self._send_json(200, {"ok": True, "playlist": pl})
+
+            self._send_json(405, {"error": "method not allowed"})
             return
 
-        if len(parts) == 1 and method == "DELETE":
-            try:
-                self.server.store.delete_playlist(u["id"], pl_id)
-            except NotFoundError as e:
-                self._send_json(404, {"error": str(e)})
+        if len(parts) == 2 and parts[1] == "items":
+            if method != "POST":
+                self._send_json(405, {"error": "method not allowed"})
                 return
-            self._send_json(200, {"ok": True})
-            return
-
-        if len(parts) == 2 and parts[1] == "items" and method == "POST":
             body, err = self._read_json()
             if err or body is None:
                 self._send_json(400, {"error": err or "格式错误"})
@@ -1225,7 +1299,10 @@ class VoiceHubHandler(BaseHTTPRequestHandler):
             self._send_json(200, {"ok": True})
             return
 
-        if len(parts) == 3 and parts[1] == "items" and method == "DELETE":
+        if len(parts) == 3 and parts[1] == "items":
+            if method != "DELETE":
+                self._send_json(405, {"error": "method not allowed"})
+                return
             wid = _parse_int(parts[2], -1)
             if wid <= 0:
                 self._send_json(400, {"error": "无效的 work_id"})

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { voiceApi } from '../../api/client';
 import type { PlaylistInfo, WorkSummary } from '../../api/types';
 import { Button, Modal, useToast } from '../../components/endfield';
@@ -15,23 +15,32 @@ export function CollectModal({ work, onClose, onChanged }: CollectModalProps) {
   const [checkedIds, setCheckedIds] = useState<Set<number>>(new Set());
   const [newName, setNewName] = useState('');
   const [busy, setBusy] = useState(false);
+  const refreshSeqRef = useRef(0);
 
   const refresh = useCallback(async () => {
     if (!work) return;
+    const seq = ++refreshSeqRef.current;
     try {
       const [plData, wData] = await Promise.all([
         voiceApi.listPlaylists(),
         voiceApi.getWork(work.id),
       ]);
+      if (seq !== refreshSeqRef.current) return;
       setCollections(plData.playlists || []);
       setCheckedIds(new Set(wData.playlist_ids || []));
     } catch (e) {
+      if (seq !== refreshSeqRef.current) return;
       toast(e instanceof Error ? e.message : String(e));
     }
   }, [work, toast]);
 
   useEffect(() => {
+    setNewName('');
+    setCheckedIds(new Set());
     if (work) void refresh();
+    return () => {
+      refreshSeqRef.current += 1;
+    };
   }, [work, refresh]);
 
   const toggleItem = async (plId: number) => {
@@ -79,6 +88,7 @@ export function CollectModal({ work, onClose, onChanged }: CollectModalProps) {
       open={Boolean(work)}
       onClose={onClose}
       size="sm"
+      dismissOnBackdrop={false}
       kicker="ALBUM COLLECTION"
       title="收藏此音声专辑到收藏夹"
     >
@@ -126,7 +136,7 @@ export function CollectModal({ work, onClose, onChanged }: CollectModalProps) {
           value={newName}
           onChange={e => setNewName(e.target.value)}
           placeholder="快速新建收藏夹..."
-          maxLength={48}
+          maxLength={64}
           required
           className="flex-1 min-w-0 h-[32px] px-3 border border-[var(--border-strong)] bg-[var(--surface-2)] text-[var(--text)] text-[13px] outline-none focus:border-[var(--accent-ui)]"
         />

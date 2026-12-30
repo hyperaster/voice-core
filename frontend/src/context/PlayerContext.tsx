@@ -274,6 +274,7 @@ export function PlayerProvider({
   const activeStreamTranscodedRef = useRef(false);
   const activeStreamBitrateRef = useRef<number>(Number(prefs.transcodeBitrate) || 128);
   const activeStreamFormatRef = useRef<'mp3' | 'aac'>(prefs.transcodeFormat === 'aac' ? 'aac' : 'mp3');
+  const suppressPauseSaveRef = useRef(false);
   const playingRef = useRef(false);
 
   const [work, setWork] = useState<WorkSummary | null>(null);
@@ -357,7 +358,7 @@ export function PlayerProvider({
     [],
   );
 
-  const persistLocal = useCallback(() => {
+  const persistLocal = useCallback((positionOverride?: number) => {
     const s = stateRef.current;
     const sKey = sessionKeyFor(s.userId);
     if (!s.work || !s.tracks[s.idx]) {
@@ -367,7 +368,7 @@ export function PlayerProvider({
       return;
     }
     try {
-      const realPos = getEffectiveCurrentTime();
+      const realPos = positionOverride ?? getEffectiveCurrentTime();
       localStorage.setItem(
         sKey,
         JSON.stringify({
@@ -391,7 +392,8 @@ export function PlayerProvider({
       const pos = finished ? 0 : getEffectiveCurrentTime();
       const trRel = s.tracks[s.idx].rel_path;
       const playStatus = finished ? 'listened' : 'listening';
-      persistLocal();
+      s.lastSaveTs = Date.now();
+      persistLocal(finished ? 0 : undefined);
       const sessionSnap = {
         workId: s.work.id,
         folder: s.folder,
@@ -404,13 +406,13 @@ export function PlayerProvider({
       } else {
         onUpdatePrefs?.({ playerLastSession: sessionSnap });
       }
-      fetch(`/api/works/${s.work.id}/state`, {
-        method: 'PUT',
-        credentials: 'same-origin',
-        keepalive: useKeepalive,
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ play_status: playStatus, last_track: trRel, position_sec: pos }),
-      }).catch(() => {});
+      voiceApi
+        .updateWorkState(
+          s.work.id,
+          { play_status: playStatus, last_track: trRel, position_sec: pos },
+          useKeepalive,
+        )
+        .catch(() => {});
       onWorkStateChanged?.(s.work.id, {
         play_status: playStatus,
         last_track: trRel,
@@ -478,6 +480,16 @@ export function PlayerProvider({
       deferredStreamRef.current = null;
       pendingSeekRef.current = null;
 
+      const audio = audioRef.current;
+      suppressPauseSaveRef.current = false;
+      // Replacing a playing source queues a pause event after this track is already
+      // active in stateRef. Save the outgoing track now and ignore that one transition
+      // pause so it cannot overwrite the incoming track's resume position.
+      if (audio && !audio.paused && audio.getAttribute('src')) {
+        if (!audio.ended) savePlaybackState(false);
+        suppressPauseSaveRef.current = true;
+      }
+
       const seq = ++loadSeqRef.current;
       const tc = shouldTranscode(overrideTc);
       const br = Number(stateRef.current.prefs.transcodeBitrate) || 128;
@@ -508,7 +520,6 @@ export function PlayerProvider({
       stateRef.current.tracks = trList;
       stateRef.current.idx = clampedIdx;
 
-      const audio = audioRef.current;
       if (audio) {
         const nextOffset = tc ? safeResume : 0;
         streamOffsetRef.current = nextOffset;
@@ -693,6 +704,7 @@ export function PlayerProvider({
       const s = stateRef.current;
       if (!s.work || !s.tracks.length) return;
       if (!manual && s.sleepMode === 'track_end') {
+        savePlaybackState(false);
         setSleepTimer('off');
         audioRef.current?.pause();
         toast('已播完本轨，定时关闭生效');
@@ -1028,14 +1040,12 @@ export function PlayerProvider({
   );
 
   const toggleMute = useCallback(() => {
-    setVolState(prev => {
-      const next = prev.muted
-        ? { volume: prev.volume > 0.05 ? prev.volume : 0.7, muted: false }
-        : { ...prev, muted: true };
-      onUpdatePrefs?.({ playerVolume: next.volume, playerMuted: next.muted });
-      return next;
-    });
-  }, [onUpdatePrefs]);
+    const next = muted
+      ? { volume: volume > 0.05 ? volume : 0.7, muted: false }
+      : { volume, muted: true };
+    setVolState(next);
+    onUpdatePrefs?.({ playerVolume: next.volume, playerMuted: next.muted });
+  }, [muted, onUpdatePrefs, volume]);
 
   const setSpeed = useCallback(
     (sp: number) => {
@@ -1120,6 +1130,10 @@ export function PlayerProvider({
     setWindowOpenState(false);
     setSleepTimer('off');
     stateRef.current.work = null;
+    stateRef.current.folder = '';
+    stateRef.current.tracks = [];
+    stateRef.current.idx = -1;
+    suppressPauseSaveRef.current = false;
     try {
       localStorage.removeItem(sessionKeyFor(stateRef.current.userId));
     } catch {}
@@ -1156,6 +1170,10 @@ export function PlayerProvider({
       setWindowOpenState(false);
       setSleepTimer('off');
       stateRef.current.work = null;
+      stateRef.current.folder = '';
+      stateRef.current.tracks = [];
+      stateRef.current.idx = -1;
+      suppressPauseSaveRef.current = false;
     }
     try {
       const sKey = sessionKeyFor(stateRef.current.userId);
@@ -1364,11 +1382,18 @@ export function PlayerProvider({
         ref={audioRef}
         preload="metadata"
         playsInline
-        onPlay={() => setPlaying(true)}
+        onPlay={() => {
+          suppressPauseSaveRef.current = false;
+          setPlaying(true);
+        }}
         onPause={e => {
           setPlaying(false);
           if (!e.currentTarget.ended && !deferredStreamRef.current) {
-            savePlaybackState(false);
+            if (suppressPauseSaveRef.current) {
+              suppressPauseSaveRef.current = false;
+            } else {
+              savePlaybackState(false);
+            }
           }
         }}
         onEnded={() => playNext(false)}

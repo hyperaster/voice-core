@@ -68,7 +68,7 @@ export function fmtSize(bytes: number | undefined | null): string {
   return `${(bytes / 1024 / 1024 / 1024).toFixed(2)} GB`;
 }
 
-async function request<T>(path: string, opts: RequestInit = {}): Promise<T> {
+async function request<T>(path: string, opts: RequestInit = {}, notifyAuth = true): Promise<T> {
   const headers: Record<string, string> = {
     ...((opts.headers as Record<string, string>) || {}),
   };
@@ -78,7 +78,7 @@ async function request<T>(path: string, opts: RequestInit = {}): Promise<T> {
   const res = await fetch(path, { credentials: 'same-origin', ...opts, headers });
   const data = (await res.json().catch(() => ({}))) as Record<string, unknown>;
   if (res.status === 401) {
-    _onAuthRequired?.(Boolean(data.setup_required));
+    if (notifyAuth) _onAuthRequired?.(Boolean(data.setup_required));
     throw new Error(String(data.error || '请先登录'));
   }
   if (!res.ok) {
@@ -91,19 +91,20 @@ export const voiceApi = {
   authStatus: () =>
     fetch('/api/auth/status', { credentials: 'same-origin' }).then(r => r.json()) as Promise<{
       setup_required: boolean;
+      ffmpeg?: boolean;
     }>,
 
   authSetup: (username: string, password: string) =>
     request<{ ok: boolean }>('/api/auth/setup', {
       method: 'POST',
       body: JSON.stringify({ username, password }),
-    }),
+    }, false),
 
   authLogin: (username: string, password: string) =>
     request<{ ok: boolean }>('/api/auth/login', {
       method: 'POST',
       body: JSON.stringify({ username, password }),
-    }),
+    }, false),
 
   authLogout: () => fetch('/api/auth/logout', { method: 'POST', credentials: 'same-origin' }),
 
@@ -146,9 +147,10 @@ export const voiceApi = {
       body: JSON.stringify(body),
     }),
 
-  updateWorkState: (id: number, body: Record<string, unknown>) =>
+  updateWorkState: (id: number, body: Record<string, unknown>, keepalive = false) =>
     request<{ work: WorkSummary }>(`/api/works/${id}/state`, {
       method: 'PUT',
+      keepalive,
       body: JSON.stringify(body),
     }),
 
@@ -188,7 +190,11 @@ export const voiceApi = {
       body: JSON.stringify(payload),
     }),
 
-  testNtfy: () => request<{ ok: boolean; detail?: string }>('/api/admin/ntfy/test', { method: 'POST' }),
+  testNtfy: (settings: Partial<AdminSettings> = {}) =>
+    request<{ ok: boolean; detail?: string }>('/api/admin/ntfy/test', {
+      method: 'POST',
+      body: JSON.stringify(settings),
+    }),
 
   listAdminUsers: () => request<{ users: UserInfo[] }>('/api/admin/users'),
 

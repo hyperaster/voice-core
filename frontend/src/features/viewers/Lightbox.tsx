@@ -383,7 +383,7 @@ export function Lightbox({ session, onClose }: LightboxProps) {
       className="ef-anim-fade fixed inset-0 z-[300] bg-[rgba(8,8,10,0.97)] flex flex-col text-[#f3f4f6] select-none touch-none overscroll-contain"
     >
       {/* Top Bar + 3 Separated Tool Groups */}
-      <div className="flex flex-col gap-1.5 px-3 py-2 bg-[rgba(18,18,22,0.96)] border-b border-white/14 shrink-0">
+      <div className="flex flex-col gap-1.5 px-3 pb-2 pt-[max(8px,env(safe-area-inset-top))] bg-[rgba(18,18,22,0.96)] border-b border-white/14 shrink-0">
         <div className="flex items-center justify-between gap-2 min-w-0">
           <div className="flex items-center gap-2 min-w-0 flex-1">
             <span className="ef-mono text-[12px] font-extrabold text-[#f3c704] whitespace-nowrap">
@@ -759,7 +759,7 @@ export function Lightbox({ session, onClose }: LightboxProps) {
       {/* Bottom Thumbnail Strip */}
       <div
         ref={stripRef}
-        className="flex gap-1.5 px-3 py-2 overflow-x-auto bg-[rgba(18,18,22,0.94)] border-t border-white/14 shrink-0"
+        className="flex gap-1.5 px-3 pt-2 pb-[max(8px,env(safe-area-inset-bottom))] overflow-x-auto bg-[rgba(18,18,22,0.94)] border-t border-white/14 shrink-0"
       >
         {images.map((im, i) => (
           <button

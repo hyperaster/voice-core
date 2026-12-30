@@ -67,7 +67,10 @@ def push_card(cfg: dict[str, Any], card: dict[str, Any]) -> str:
         try:
             with _DIRECT_OPENER.open(req, timeout=12) as resp:
                 if 200 <= resp.status < 300:
-                    return f"已推送至 {base}/{topic} (HTTP {resp.status})"
+                    detail = f"已推送至 {base}/{topic} (HTTP {resp.status})"
+                    if errors:
+                        detail += "；已回退（" + "；".join(errors) + "）"
+                    return detail
                 errors.append(f"{base}: HTTP {resp.status}")
         except urllib.error.HTTPError as e:
             errors.append(f"{base}: HTTP {e.code}")

@@ -223,7 +223,7 @@ export function PdfViewerModal({ title, url, onClose }: PdfViewerModalProps) {
       className="ef-anim-fade fixed inset-0 z-[300] w-screen h-[100dvh] bg-[var(--bg)] text-[var(--text)] flex flex-col overflow-hidden"
     >
       {/* Top Endfield Header */}
-      <div className="flex items-center justify-between gap-2 px-3 py-2 bg-[var(--panel-head-bg)] text-[var(--panel-head-fg)] border-b border-[var(--panel-head-border)] shrink-0">
+      <div className="flex items-center justify-between gap-2 px-3 pb-2 pt-[max(8px,env(safe-area-inset-top))] bg-[var(--panel-head-bg)] text-[var(--panel-head-fg)] border-b border-[var(--panel-head-border)] shrink-0">
         <div className="flex items-center gap-2 min-w-0 flex-1">
           <span className="ef-mono text-[11px] font-extrabold px-2 py-0.5 bg-[#f3c704] text-[#181a1f] shrink-0">
             PDF
@@ -372,7 +372,7 @@ export function PdfViewerModal({ title, url, onClose }: PdfViewerModalProps) {
             goPage(dx < 0 ? pageNum + 1 : pageNum - 1);
           }
         }}
-        className="flex-1 min-h-0 overflow-auto overscroll-contain bg-[#121418] p-3 flex justify-center items-start relative"
+        className="flex-1 min-h-0 overflow-auto overscroll-contain bg-[#121418] px-3 pt-3 pb-[max(12px,env(safe-area-inset-bottom))] flex justify-center items-start relative"
       >
         {loading && (
           <div className="my-auto px-4 py-2.5 bg-[var(--surface)] border border-[var(--accent-ui)] ef-mono text-[12px] font-bold text-[var(--accent-ui)]">

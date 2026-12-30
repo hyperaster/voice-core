@@ -204,6 +204,12 @@ function loadLocalPrefs(userId?: number): UserPrefs {
   return { ...DEFAULT_PREFS };
 }
 
+function sameStringList(a?: string[], b?: string[]): boolean {
+  if (a === b) return true;
+  if (!a || !b || a.length !== b.length) return false;
+  return a.every((value, index) => value === b[index]);
+}
+
 interface FavSyncEvent {
   workId: number;
   favorite: boolean;
@@ -229,7 +235,7 @@ interface InnerProps {
   statsRefreshSignal: number;
   onBumpStats: () => void;
   favSyncEvent: FavSyncEvent | null;
-  workSyncEvent: WorkSyncEvent | null;
+  workSyncEvents: WorkSyncEvent[];
 }
 
 function VoiceHubWorkspace({
@@ -245,10 +251,11 @@ function VoiceHubWorkspace({
   statsRefreshSignal,
   onBumpStats,
   favSyncEvent,
-  workSyncEvent,
+  workSyncEvents,
 }: InnerProps) {
   const { toast } = useToast();
   const player = usePlayer();
+  const { restoreSession, syncWorkFavorite } = player;
 
   const initialRoute = useRef(parseInitialRoute()).current;
   const [activeTab, setActiveTab] = useState<TabId>(initialRoute.tab);
@@ -275,11 +282,23 @@ function VoiceHubWorkspace({
   const worksAbortRef = useRef<AbortController | null>(null);
   const facetsReqSeqRef = useRef(0);
   const facetsAbortRef = useRef<AbortController | null>(null);
-  const initialPageMountRef = useRef(true);
   const filtersRef = useRef(filters);
   const pageSizeRef = useRef(prefs.pageSize);
+  const pageRef = useRef(page);
+  const layoutRef = useRef(prefs.libraryLayout);
+  const worksRef = useRef<WorkSummary[]>([]);
+  const lastPlayStatusRef = useRef<Map<number, string>>(new Map());
+  const lastWorkSyncSeqRef = useRef(0);
+  const prevFilterDepsRef = useRef({
+    filters,
+    pageSize: prefs.pageSize,
+    layout: prefs.libraryLayout,
+  });
   filtersRef.current = filters;
   pageSizeRef.current = prefs.pageSize;
+  pageRef.current = page;
+  layoutRef.current = prefs.libraryLayout;
+  worksRef.current = works;
 
   useEffect(() => {
     try {
@@ -382,17 +401,165 @@ function VoiceHubWorkspace({
     [toast],
   );
 
+  // Reloading starts from page 1 for waterfall (its page state is an append cursor)
+  // and whenever a play-status filter may have shifted result pages.
+  const reloadLibrary = useCallback(
+    (resetToFirst = false) => {
+      const f = filtersRef.current;
+      const targetPage =
+        resetToFirst || layoutRef.current === 'waterfall' ? 1 : pageRef.current;
+      if (targetPage !== pageRef.current) {
+        pageRef.current = targetPage;
+        setPage(targetPage);
+      }
+      void loadWorks(targetPage, false, f, pageSizeRef.current);
+    },
+    [loadWorks],
+  );
+
   // Keep playback progress/status and filtered membership in sync when the player saves state
   useEffect(() => {
-    if (!workSyncEvent) return;
+    const fresh = workSyncEvents
+      .filter(event => event.seq > lastWorkSyncSeqRef.current)
+      .sort((a, b) => a.seq - b.seq);
+    if (!fresh.length) return;
+    lastWorkSyncSeqRef.current = fresh[fresh.length - 1].seq;
+
+    const patches = new Map<number, WorkSyncEvent['patch']>();
+    let statusChanged = false;
+    for (const event of fresh) {
+      const current = worksRef.current.find(x => x.id === event.workId);
+      const previousStatus =
+        lastPlayStatusRef.current.get(event.workId) ?? current?.play_status ?? '';
+      const nextStatus = event.patch.play_status ?? previousStatus;
+      if (previousStatus !== nextStatus) statusChanged = true;
+      lastPlayStatusRef.current.set(event.workId, nextStatus);
+      patches.set(event.workId, { ...patches.get(event.workId), ...event.patch });
+    }
     setWorks(prev =>
-      prev.map(x => (x.id === workSyncEvent.workId ? { ...x, ...workSyncEvent.patch } : x)),
+      prev.map(x => {
+        const patch = patches.get(x.id);
+        return patch ? { ...x, ...patch } : x;
+      }),
     );
+    if (!statusChanged) return;
     setColRefresh(c => c + 1);
     if (activeTab === 'library') {
-      void loadWorks(page, false, filtersRef.current, pageSizeRef.current);
+      const f = filtersRef.current;
+      if (f.hidePlayed || f.qfilter !== 'all') reloadLibrary(true);
     }
-  }, [workSyncEvent, activeTab, page, loadWorks]);
+  }, [workSyncEvents, activeTab, reloadLibrary]);
+
+  // Reloading after filters/page changes keeps waterfall state from collapsing to a single page
+  const handleBatchFavorite = useCallback(
+    async (ids: number[]) => {
+      if (!ids.length) return;
+      const succeeded: number[] = [];
+      const errors: string[] = [];
+      try {
+        for (let i = 0; i < ids.length; i += 8) {
+          const results = await Promise.allSettled(
+            ids.slice(i, i + 8).map(id =>
+              voiceApi.updateWorkState(id, { favorite: true }).then(() => id),
+            ),
+          );
+          for (const result of results) {
+            if (result.status === 'fulfilled') succeeded.push(result.value);
+            else errors.push(result.reason instanceof Error ? result.reason.message : String(result.reason));
+          }
+        }
+        if (succeeded.length) {
+          const idSet = new Set(succeeded);
+          setWorks(prev => prev.map(w => (idSet.has(w.id) ? { ...w, favorite: true } : w)));
+          succeeded.forEach(id => syncWorkFavorite(id, true));
+          onBumpStats();
+          setColRefresh(c => c + 1);
+        }
+        if (errors.length) {
+          if (activeTab === 'library') reloadLibrary(false);
+          toast(
+            succeeded.length
+              ? `已收藏 ${succeeded.length} 部，${errors.length} 部失败：${errors[0]}`
+              : errors[0],
+          );
+        } else {
+          toast(`已收藏 ${ids.length} 部音声专辑`);
+        }
+      } catch (e) {
+        toast(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [activeTab, onBumpStats, reloadLibrary, syncWorkFavorite, toast],
+  );
+
+  const handleBatchStatus = useCallback(
+    async (ids: number[], status: 'listened' | '') => {
+      if (!ids.length) return;
+      const succeeded: number[] = [];
+      const errors: string[] = [];
+      try {
+        for (let i = 0; i < ids.length; i += 8) {
+          const results = await Promise.allSettled(
+            ids.slice(i, i + 8).map(id =>
+              (status === 'listened'
+                ? voiceApi.updateWorkState(id, { play_status: 'listened' })
+                : voiceApi.updateWorkState(id, {
+                    play_status: '',
+                    last_track: '',
+                    position_sec: 0,
+                  })
+              ).then(() => id),
+            ),
+          );
+          for (const result of results) {
+            if (result.status === 'fulfilled') succeeded.push(result.value);
+            else errors.push(result.reason instanceof Error ? result.reason.message : String(result.reason));
+          }
+        }
+        if (succeeded.length) {
+          const idSet = new Set(succeeded);
+          for (const id of succeeded) {
+            lastPlayStatusRef.current.set(id, status === 'listened' ? 'listened' : '');
+          }
+          if (status === 'listened') {
+            setWorks(prev =>
+              prev.map(w => (idSet.has(w.id) ? { ...w, play_status: 'listened' } : w)),
+            );
+          } else {
+            player.resetIfWorkMatches(idSet);
+            setWorks(prev =>
+              prev.map(w =>
+                idSet.has(w.id)
+                  ? { ...w, play_status: '', last_track: '', position_sec: 0 }
+                  : w,
+              ),
+            );
+          }
+          onBumpStats();
+          void loadFacets(filtersRef.current);
+          setColRefresh(c => c + 1);
+          const f = filtersRef.current;
+          reloadLibrary(f.hidePlayed || f.qfilter !== 'all');
+        }
+        if (errors.length) {
+          toast(
+            succeeded.length
+              ? `已处理 ${succeeded.length} 部，${errors.length} 部失败：${errors[0]}`
+              : errors[0],
+          );
+        } else {
+          toast(
+            status === 'listened'
+              ? `已将 ${ids.length} 部作品标为已听`
+              : `已将 ${ids.length} 部作品标为未听`,
+          );
+        }
+      } catch (e) {
+        toast(e instanceof Error ? e.message : String(e));
+      }
+    },
+    [loadFacets, onBumpStats, player, reloadLibrary, toast],
+  );
 
   const pollScanStatus = useCallback(async (assumeStarted = false) => {
     if (!user.is_admin) return;
@@ -415,8 +582,6 @@ function VoiceHubWorkspace({
       }
     } catch {}
   }, [user.is_admin, loadStats, loadFacets, loadWorks]);
-
-  const { restoreSession, syncWorkFavorite } = player;
 
   // Initial load on auth (never re-fires on player state updates)
   useEffect(() => {
@@ -450,15 +615,26 @@ function VoiceHubWorkspace({
     void loadStats();
   }, [statsRefreshSignal, loadStats]);
 
-  // Reload whenever filters or pageSize/layout change (preserve restored page on initial mount)
+  // Restore the saved page once on mount; StrictMode's second effect pass must not reset it.
   useEffect(() => {
-    if (initialPageMountRef.current) {
-      initialPageMountRef.current = false;
-      const startPage = prefs.libraryLayout === 'waterfall' ? 1 : savedLib.page;
-      if (startPage !== page) setPage(startPage);
-      void loadWorks(startPage, false, filters, prefs.pageSize);
-      return;
-    }
+    const startPage = prefs.libraryLayout === 'waterfall' ? 1 : savedLib.page;
+    if (startPage !== page) setPage(startPage);
+    void loadWorks(startPage, false, filters, prefs.pageSize);
+  }, []);
+
+  // Reload from page 1 whenever filters or pageSize/layout actually change
+  useEffect(() => {
+    const prev = prevFilterDepsRef.current;
+    const changed =
+      prev.filters !== filters ||
+      prev.pageSize !== prefs.pageSize ||
+      prev.layout !== prefs.libraryLayout;
+    prevFilterDepsRef.current = {
+      filters,
+      pageSize: prefs.pageSize,
+      layout: prefs.libraryLayout,
+    };
+    if (!changed) return;
     setPage(1);
     void loadWorks(1, false, filters, prefs.pageSize);
   }, [filters, prefs.pageSize, prefs.libraryLayout, loadWorks]);
@@ -523,85 +699,11 @@ function VoiceHubWorkspace({
     [syncWorkFavorite, toast, onBumpStats],
   );
 
-  const handleBatchFavorite = useCallback(
-    async (ids: number[]) => {
-      if (!ids.length) return;
-      try {
-        for (let i = 0; i < ids.length; i += 8) {
-          await Promise.all(
-            ids.slice(i, i + 8).map(id => voiceApi.updateWorkState(id, { favorite: true })),
-          );
-        }
-        const idSet = new Set(ids);
-        setWorks(prev => prev.map(w => (idSet.has(w.id) ? { ...w, favorite: true } : w)));
-        ids.forEach(id => syncWorkFavorite(id, true));
-        onBumpStats();
-        setColRefresh(c => c + 1);
-        toast(`已收藏 ${ids.length} 部音声专辑`);
-      } catch (e) {
-        toast(e instanceof Error ? e.message : String(e));
-      }
-    },
-    [onBumpStats, syncWorkFavorite, toast],
-  );
-
-  const handleBatchStatus = useCallback(
-    async (ids: number[], status: 'listened' | '') => {
-      if (!ids.length) return;
-      try {
-        for (let i = 0; i < ids.length; i += 8) {
-          await Promise.all(
-            ids.slice(i, i + 8).map(id =>
-              status === 'listened'
-                ? voiceApi.updateWorkState(id, { play_status: 'listened' })
-                : voiceApi.updateWorkState(id, {
-                    play_status: '',
-                    last_track: '',
-                    position_sec: 0,
-                  }),
-            ),
-          );
-        }
-        const idSet = new Set(ids);
-        if (status === 'listened') {
-          setWorks(prev =>
-            prev.map(w => (idSet.has(w.id) ? { ...w, play_status: 'listened' } : w)),
-          );
-        } else {
-          player.resetIfWorkMatches(idSet);
-          setWorks(prev =>
-            prev.map(w =>
-              idSet.has(w.id)
-                ? { ...w, play_status: '', last_track: '', position_sec: 0 }
-                : w,
-            ),
-          );
-        }
-        onBumpStats();
-        void loadFacets(filtersRef.current);
-        setColRefresh(c => c + 1);
-        void loadWorks(
-          prefs.libraryLayout === 'waterfall' ? 1 : page,
-          false,
-          filtersRef.current,
-          pageSizeRef.current,
-        );
-        toast(
-          status === 'listened'
-            ? `已将 ${ids.length} 部作品标为已听`
-            : `已将 ${ids.length} 部作品标为未听`,
-        );
-      } catch (e) {
-        toast(e instanceof Error ? e.message : String(e));
-      }
-    },
-    [loadFacets, loadWorks, onBumpStats, page, player, prefs.libraryLayout, toast],
-  );
-
   const handleCloseWork = useCallback(() => setOpenWorkId(null), []);
   const handleJumpFilter = useCallback(
     (patch: { circle?: string; va?: string; tag?: string }) => {
       setFilters(prev => ({ ...prev, ...patch }));
+      setPage(1);
       setOpenWorkId(null);
       setActiveTab('library');
     },
@@ -631,19 +733,40 @@ function VoiceHubWorkspace({
 
   const handleWorkMutated = useCallback(
     (updated: WorkSummary) => {
+      const previous = worksRef.current.find(x => x.id === updated.id);
+      const metadataChanged =
+        Boolean(previous) &&
+        (previous!.title !== updated.title ||
+          previous!.circle !== updated.circle ||
+          previous!.series !== updated.series ||
+          previous!.release_date !== updated.release_date ||
+          previous!.age_rating !== updated.age_rating ||
+          !sameStringList(previous!.vas, updated.vas) ||
+          !sameStringList(previous!.tags, updated.tags));
+      const statusChanged = (previous?.play_status || '') !== (updated.play_status || '');
       setWorks(prev => prev.map(x => (x.id === updated.id ? { ...x, ...updated } : x)));
+      lastPlayStatusRef.current.set(updated.id, updated.play_status || '');
       onBumpStats();
       void loadFacets(filtersRef.current);
       setColRefresh(c => c + 1);
       if (activeTab === 'library') {
-        void loadWorks(page, false, filtersRef.current, pageSizeRef.current);
+        const f = filtersRef.current;
+        const statusFilterActive = f.hidePlayed || f.qfilter !== 'all';
+        const metadataFilterActive = Boolean(
+          f.q || f.circle || f.va || f.tag || f.ageRating,
+        );
+        reloadLibrary(
+          (statusChanged && statusFilterActive) ||
+            (metadataChanged && metadataFilterActive),
+        );
       }
     },
-    [onBumpStats, loadFacets, activeTab, page, loadWorks],
+    [onBumpStats, loadFacets, activeTab, reloadLibrary],
   );
 
   const handleResetWorksProgress = useCallback(
     (ids: Set<number>) => {
+      for (const id of ids) lastPlayStatusRef.current.set(id, '');
       setWorks(prev =>
         prev.map(w => (ids.has(w.id) ? { ...w, play_status: '', last_track: '', position_sec: 0 } : w)),
       );
@@ -663,7 +786,15 @@ function VoiceHubWorkspace({
   );
 
   // Scroll lock when full-screen overlays or mobile floating player are open
-  const isMobileFp = typeof window !== 'undefined' && window.innerWidth <= 900 && player.windowOpen;
+  const [isNarrowViewport, setIsNarrowViewport] = useState(
+    () => typeof window !== 'undefined' && window.innerWidth <= 900,
+  );
+  useEffect(() => {
+    const onResize = () => setIsNarrowViewport(window.innerWidth <= 900);
+    window.addEventListener('resize', onResize);
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const isMobileFp = isNarrowViewport && player.windowOpen;
   useScrollLock(Boolean(openWorkId || lightboxSession || previewSession || collectWork || isMobileFp));
 
   const routeHash = openWorkId
@@ -703,7 +834,7 @@ function VoiceHubWorkspace({
   return (
     <AppShell
       brandTitle="VOICE HUB"
-      brandVersion="V0.7.0"
+      brandVersion="V0.7.1"
       brandSub="ENDFIELD // ACOUSTIC ARCHIVE TERMINAL"
       navItems={NAV_ITEMS}
       activeTab={activeTab}
@@ -711,7 +842,10 @@ function VoiceHubWorkspace({
         setActiveTab(id as TabId);
         window.scrollTo({ top: 0, behavior: 'instant' as ScrollBehavior });
         if (id === 'collections') setColRefresh(c => c + 1);
-        if (id === 'library') void loadWorks(page, false, filtersRef.current, pageSizeRef.current);
+        if (id === 'library') {
+          const f = filtersRef.current;
+          reloadLibrary(f.hidePlayed || f.qfilter !== 'all');
+        }
       }}
       theme={theme}
       themePref={themePref}
@@ -821,7 +955,15 @@ function VoiceHubWorkspace({
       <Lightbox session={lightboxSession} onClose={() => setLightboxSession(null)} />
 
       {/* Full-Screen Video / PDF / Doc Viewer */}
-      <MediaPreviewModal session={previewSession} ffmpeg={ffmpeg} onClose={() => setPreviewSession(null)} />
+      {previewSession && (
+        <div data-vh-fullscreen-viewer>
+          <MediaPreviewModal
+            session={previewSession}
+            ffmpeg={ffmpeg}
+            onClose={() => setPreviewSession(null)}
+          />
+        </div>
+      )}
 
       {/* Kikoeru-Style Floating Audio Player */}
       <FloatingPlayer onOpenWork={setOpenWorkId} onOpenCollect={setCollectWork} />
@@ -837,10 +979,11 @@ function VoiceHubAppInner() {
   const [prefs, setPrefs] = useState<UserPrefs>(() => ({ ...DEFAULT_PREFS }));
   const [statsSignal, setStatsSignal] = useState(0);
   const [favSyncEvent, setFavSyncEvent] = useState<FavSyncEvent | null>(null);
-  const [workSyncEvent, setWorkSyncEvent] = useState<WorkSyncEvent | null>(null);
+  const [workSyncEvents, setWorkSyncEvents] = useState<WorkSyncEvent[]>([]);
   const saveTimerRef = useRef<number | null>(null);
   const pendingPatchRef = useRef<Partial<UserPrefs>>({});
   const userIdRef = useRef<number | null>(null);
+  const prefsRef = useRef<UserPrefs>({ ...DEFAULT_PREFS });
   userIdRef.current = user?.id ?? null;
 
   const flushPendingPrefs = useCallback((keepalive = false) => {
@@ -857,8 +1000,15 @@ function VoiceHubAppInner() {
 
   const onAuthed = useCallback(
     (data: AuthMeResponse) => {
+      if (saveTimerRef.current) {
+        window.clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = null;
+      }
+      pendingPatchRef.current = {};
+      setFavSyncEvent(null);
+      setWorkSyncEvents([]);
       setUser(data.user);
-      if (data.token) setMediaToken(data.token);
+      setMediaToken(data.token || '');
       setFfmpeg(Boolean(data.ffmpeg));
       const merged: UserPrefs = normalizePrefs({
         ...loadLocalPrefs(data.user.id),
@@ -870,6 +1020,7 @@ function VoiceHubAppInner() {
       if (merged.theme === 'system' || merged.theme === 'dark' || merged.theme === 'light') {
         setThemePref(merged.theme);
       }
+      prefsRef.current = merged;
       setPrefs(merged);
       setAuthMode('authed');
     },
@@ -883,6 +1034,11 @@ function VoiceHubAppInner() {
         saveTimerRef.current = null;
       }
       pendingPatchRef.current = {};
+      prefsRef.current = { ...DEFAULT_PREFS };
+      setFavSyncEvent(null);
+      setWorkSyncEvents([]);
+      setMediaToken('');
+      setPrefs({ ...DEFAULT_PREFS });
       setUser(null);
       setAuthMode(setupReq ? 'setup' : 'login');
     });
@@ -922,20 +1078,19 @@ function VoiceHubAppInner() {
 
   const updatePrefs = useCallback((patch: Partial<UserPrefs>) => {
     const uid = userIdRef.current;
-    setPrefs(prev => {
-      const next = { ...prev, ...patch };
-      if (uid) {
-        try {
-          localStorage.setItem(prefsKeyFor(uid), JSON.stringify(next));
-        } catch {}
-      }
-      pendingPatchRef.current = { ...pendingPatchRef.current, ...patch };
-      if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
-      saveTimerRef.current = window.setTimeout(() => {
-        flushPendingPrefs(false);
-      }, 250);
-      return next;
-    });
+    const next = { ...prefsRef.current, ...patch };
+    prefsRef.current = next;
+    setPrefs(next);
+    if (uid) {
+      try {
+        localStorage.setItem(prefsKeyFor(uid), JSON.stringify(next));
+      } catch {}
+    }
+    pendingPatchRef.current = { ...pendingPatchRef.current, ...patch };
+    if (saveTimerRef.current) window.clearTimeout(saveTimerRef.current);
+    saveTimerRef.current = window.setTimeout(() => {
+      flushPendingPrefs(false);
+    }, 250);
   }, [flushPendingPrefs]);
 
   const handleToggleTheme = useCallback(() => {
@@ -961,6 +1116,9 @@ function VoiceHubAppInner() {
     } catch {}
     setUser(null);
     setMediaToken('');
+    setFavSyncEvent(null);
+    setWorkSyncEvents([]);
+    prefsRef.current = { ...DEFAULT_PREFS };
     setPrefs({ ...DEFAULT_PREFS });
     setAuthMode('login');
   }, []);
@@ -971,7 +1129,10 @@ function VoiceHubAppInner() {
 
   const handlePlayerWorkStateChanged = useCallback(
     (workId: number, patch: { play_status?: string; last_track?: string; position_sec?: number }) => {
-      setWorkSyncEvent(prev => ({ workId, patch, seq: (prev?.seq ?? 0) + 1 }));
+      setWorkSyncEvents(prev => {
+        const seq = (prev[prev.length - 1]?.seq ?? 0) + 1;
+        return [...prev.slice(-15), { workId, patch, seq }];
+      });
     },
     [],
   );
@@ -1012,7 +1173,7 @@ function VoiceHubAppInner() {
         statsRefreshSignal={statsSignal}
         onBumpStats={() => setStatsSignal(s => s + 1)}
         favSyncEvent={favSyncEvent}
-        workSyncEvent={workSyncEvent}
+        workSyncEvents={workSyncEvents}
       />
     </PlayerProvider>
   );

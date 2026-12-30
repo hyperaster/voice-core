@@ -88,12 +88,16 @@ export function FloatingPlayer({ onOpenWork, onOpenCollect }: FloatingPlayerProp
       ) {
         return;
       }
-      // Yield keyboard shortcuts to full-screen video/pdf/lightbox modals when open
-      if (document.querySelector('video, [aria-label="PDF 查看器"], [aria-label="图片灯箱"]')) {
+      // Yield keyboard shortcuts to full-screen media/document/lightbox viewers
+      if (
+        document.querySelector(
+          'video, [aria-label="PDF 查看器"], [aria-label="图片灯箱"], [data-vh-fullscreen-viewer]',
+        )
+      ) {
         return;
       }
       if (e.code === 'Space') {
-        if (target && (target.tagName === 'BUTTON' || target.tagName === 'A')) return;
+        if (target?.closest('button, a, [role="button"]')) return;
         e.preventDefault();
         togglePlay();
       } else if (e.key === 'ArrowLeft') {

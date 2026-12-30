@@ -664,11 +664,12 @@ export function SettingsPage({
                 type="button"
                 variant="outline"
                 size="sm"
+                disabled={Boolean(scanStatus?.running)}
                 onClick={async () => {
                   try {
-                    await voiceApi.triggerScan(false, true);
-                    toast('已启动强制全量重扫');
-                    onTriggerPollScan();
+                    const res = await voiceApi.triggerScan(false, true);
+                    toast(res.started === false ? '已有扫描任务正在运行' : '已启动强制全量重扫');
+                    onTriggerPollScan(res.started !== false);
                   } catch (e) {
                     toast(e instanceof Error ? e.message : String(e));
                   }
@@ -927,7 +928,14 @@ export function SettingsPage({
                   onClick={async () => {
                     setNtfyTest({ kind: '', text: '正在发送测试通知...' });
                     try {
-                      const r = await voiceApi.testNtfy();
+                      const r = await voiceApi.testNtfy({
+                        ntfy_host: ntfyHost.trim(),
+                        ntfy_base: ntfyBase.trim(),
+                        ntfy_topic: ntfyTopic.trim(),
+                        ntfy_token: ntfyToken.trim(),
+                        public_url: publicUrl.trim(),
+                        ntfy_enabled: ntfyEnabled,
+                      });
                       setNtfyTest({
                         kind: r.ok ? 'ok' : 'err',
                         text: r.detail || (r.ok ? '推送成功' : '推送失败'),

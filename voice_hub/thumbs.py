@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import os
 import threading
+import time
 from typing import Optional
 
 try:
@@ -82,7 +83,7 @@ class ThumbnailCache:
                     fp = os.path.join(root, fn)
                     try:
                         st = os.stat(fp)
-                        entries.append((st.st_mtime, st.st_size, fp))
+                        entries.append((st.st_atime, st.st_size, fp))
                         total += st.st_size
                     except OSError:
                         pass
@@ -110,6 +111,14 @@ class ThumbnailCache:
         except ValueError:
             idx = hash(key) % len(self._locks)
         return self._locks[idx]
+
+    @staticmethod
+    def _touch_access(path: str) -> None:
+        try:
+            st = os.stat(path)
+            os.utime(path, ns=(time.time_ns(), st.st_mtime_ns))
+        except OSError:
+            pass
 
     def get_or_create(self, src_path: str, max_w: int = 480) -> Optional[str]:
         """Return path to cached WebP thumbnail, or None if Pillow/WebP unavailable or failed."""
@@ -140,15 +149,17 @@ class ThumbnailCache:
         dst_path = os.path.join(shard_dir, f"{digest}.webp")
 
         if os.path.isfile(dst_path):
+            self._touch_access(dst_path)
             return dst_path
 
         lk = self._acquire_key_lock(digest)
         with lk:
             if os.path.isfile(dst_path):
+                self._touch_access(dst_path)
                 return dst_path
+            tmp_path = f"{dst_path}.tmp.{os.getpid()}.{threading.get_ident()}"
             try:
                 os.makedirs(shard_dir, exist_ok=True)
-                tmp_path = f"{dst_path}.tmp.{os.getpid()}.{threading.get_ident()}"
                 with Image.open(real_src) as raw_im:
                     im = ImageOps.exif_transpose(raw_im)
                     if im is None:
@@ -167,7 +178,6 @@ class ThumbnailCache:
                 return dst_path
             except Exception:
                 try:
-                    tmp_path = f"{dst_path}.tmp.{os.getpid()}.{threading.get_ident()}"
                     if os.path.exists(tmp_path):
                         os.remove(tmp_path)
                 except OSError:

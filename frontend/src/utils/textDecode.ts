@@ -3,24 +3,88 @@
  * Handles UTF-8 (with/without BOM), UTF-16LE/BE (with/without BOM), Shift-JIS (CP932), GB18030/GBK, Big5, and EUC-JP.
  */
 
-const SJIS_AS_GBK_RE = /[\u5041-\u50bf\u50c0-\u50ff\u4e7d\u4e7f]/g;
 const KANA_RE = /[\u3040-\u30ff]/g;
 const CJK_RE = /[\u4e00-\u9fff]/g;
-const HWK_RE = /[\uff61-\uff9f]/g;
 const CTRL_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/g;
+const PUA_RE = /[\ue000-\uf8ff]/g;
+const REPL_RE = /\ufffd/g;
+const CP932_EXT_RE = /[\u2460-\u24ff\u3230-\u323f]/g;
+const ASCII_ALPHA_RE = /[A-Za-z]/g;
 
-function scoreDecodedText(text: string): number {
+function countMatches(text: string, pattern: RegExp): number {
+  return (text.match(pattern) || []).length;
+}
+
+function isHalfWidthKana(code: number): boolean {
+  return code >= 0xff61 && code <= 0xff9f;
+}
+
+function scoreDecodedText(text: string, encoding: string, strict: boolean): number {
   const sample = text.length > 12000 ? text.slice(0, 12000) : text;
-  const kana = (sample.match(KANA_RE) || []).length;
-  const cjk = (sample.match(CJK_RE) || []).length;
-  const hwk = (sample.match(HWK_RE) || []).length;
-  const ctrl = (sample.match(CTRL_RE) || []).length;
-  const sjisAsGbk = (sample.match(SJIS_AS_GBK_RE) || []).length;
-  let repl = 0;
-  for (let i = 0; i < sample.length; i++) {
-    if (sample.charCodeAt(i) === 0xfffd) repl++;
+  const kana = countMatches(sample, KANA_RE);
+  const cjk = countMatches(sample, CJK_RE);
+  const ctrl = countMatches(sample, CTRL_RE);
+  const pua = countMatches(sample, PUA_RE);
+  const repl = countMatches(sample, REPL_RE);
+  const cp932 = countMatches(sample, CP932_EXT_RE);
+  const alpha = countMatches(sample, ASCII_ALPHA_RE);
+
+  // Shift-JIS half-width katakana can look like plausible CJK or the reverse in
+  // Chinese encodings. Prefer contiguous kana runs over isolated mojibake.
+  let hwk = 0;
+  let hwkRunChars = 0;
+  let hwkRun = 0;
+  let hwkIsolated = 0;
+  let hwkTransitions = 0;
+  let prevWasHwk: boolean | null = null;
+  for (let i = 0; i <= sample.length; i++) {
+    const code = i < sample.length ? sample.charCodeAt(i) : -1;
+    const isHwk = isHalfWidthKana(code);
+    if (isHwk) {
+      hwk++;
+      hwkRun++;
+    } else {
+      if (hwkRun === 1) hwkIsolated++;
+      else if (hwkRun >= 2) hwkRunChars += hwkRun;
+      hwkRun = 0;
+    }
+    if (i < sample.length) {
+      if (prevWasHwk !== null && isHwk !== prevWasHwk) hwkTransitions++;
+      prevWasHwk = isHwk;
+    }
   }
-  return kana * 4.5 + cjk * 1.2 - repl * 25 - ctrl * 20 - hwk * 3.5 - sjisAsGbk * 14;
+
+  // A run of these characters is a strong fingerprint of Shift-JIS bytes that
+  // were mistakenly decoded as GBK/GB18030.
+  let sjisAsGbkRunChars = 0;
+  let sjisAsGbkRun = 0;
+  for (let i = 0; i <= sample.length; i++) {
+    const code = i < sample.length ? sample.charCodeAt(i) : -1;
+    const isSuspect = (code >= 0x5041 && code <= 0x50ff) || (code >= 0x4e7d && code <= 0x4e7f);
+    if (isSuspect) {
+      sjisAsGbkRun++;
+    } else {
+      if (sjisAsGbkRun >= 2) sjisAsGbkRunChars += sjisAsGbkRun;
+      sjisAsGbkRun = 0;
+    }
+  }
+
+  const pureHwk = hwk > 0 && hwkRunChars === hwk && cjk === 0 && alpha === 0;
+  let score = kana * 4.5 + cjk * 1.2 + hwkRunChars * 0.4
+    - hwkIsolated * 2
+    - (kana === 0 ? Math.max(0, hwkTransitions - 2) * 1.5 : 0)
+    - (kana === 0 && !pureHwk && hwk > cjk ? (hwk - cjk) * 0.6 : 0)
+    - repl * 25
+    - ctrl * 20
+    - pua * 20
+    - sjisAsGbkRunChars * 12
+    + cp932 * 6;
+
+  const jpCandidate = encoding === 'shift_jis' || encoding === 'euc-jp';
+  if (jpCandidate && kana > 0) score += Math.min(kana * 1.2, 20);
+  if (jpCandidate && pureHwk) score += hwk * (encoding === 'shift_jis' ? 0.5 : 1.8);
+  if (strict) score += 10;
+  return score;
 }
 
 function tryDecode(buf: ArrayBuffer, encoding: string, fatal: boolean): string | null {
@@ -51,7 +115,7 @@ export function decodeTextBuffer(buf: ArrayBuffer): string {
 
   // 2. BOM-less UTF-16 heuristic (null byte pattern in first 2KB)
   const probeLen = Math.min(bytes.length, 2048);
-  if (probeLen >= 4) {
+  if (probeLen >= 2 && bytes.length % 2 === 0) {
     let oddNull = 0;
     let evenNull = 0;
     for (let i = 0; i < probeLen; i++) {
@@ -75,33 +139,22 @@ export function decodeTextBuffer(buf: ArrayBuffer): string {
   const strictUtf8 = tryDecode(buf, 'utf-8', true);
   if (strictUtf8 !== null) return strictUtf8;
 
-  // 4. Compare legacy CJK encodings by readability score (preferring strict decodes)
-  const encodings = ['shift_jis', 'gb18030', 'big5', 'euc-jp'];
+  // 4. Compare legacy CJK encodings (and lossy UTF-8) by readability score.
+  // strict and lossy decodes are both considered so a stray vendor-extension
+  // byte does not make a whole CP932/Shift-JIS file fall back to the wrong
+  // Chinese encoding.
+  const encodings = ['shift_jis', 'gb18030', 'big5', 'euc-jp', 'utf-8'];
   let bestText: string | null = null;
   let bestScore = -Infinity;
 
   for (const enc of encodings) {
-    const strict = tryDecode(buf, enc, true);
-    if (strict !== null) {
-      // Small bonus for Shift-JIS on equal tie in doujin voice libraries
-      const bonus = enc === 'shift_jis' ? 5 : 0;
-      const sc = scoreDecodedText(strict) + 50 + bonus;
+    for (const strict of [true, false]) {
+      const decoded = tryDecode(buf, enc, strict);
+      if (decoded === null) continue;
+      const sc = scoreDecodedText(decoded, enc, strict);
       if (sc > bestScore) {
         bestScore = sc;
-        bestText = strict;
-      }
-    }
-  }
-  if (bestText !== null) return bestText;
-
-  // 5. Lossy fallback when a file contains a few corrupted/vendor-extension bytes (e.g. CP932 with stray bytes)
-  for (const enc of ['shift_jis', 'utf-8', 'gb18030', 'big5', 'euc-jp']) {
-    const loose = tryDecode(buf, enc, false);
-    if (loose !== null) {
-      const sc = scoreDecodedText(loose);
-      if (sc > bestScore) {
-        bestScore = sc;
-        bestText = loose;
+        bestText = decoded;
       }
     }
   }

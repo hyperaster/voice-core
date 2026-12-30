@@ -329,7 +329,7 @@ export function WorkDetailPage({
       className="ef-anim-page fixed inset-0 z-[150] w-screen h-[100dvh] bg-[var(--bg)] flex flex-col overflow-hidden"
     >
       {/* Single-Line Topbar */}
-      <div className="shrink-0 flex items-center justify-between gap-2 px-2.5 py-2 sm:px-4 sm:py-2.5 bg-[var(--panel-head-bg)] text-[var(--panel-head-fg)] border-b border-[var(--panel-head-border)] border-t-[3px] border-t-[#f3c704] flex-nowrap">
+      <div className="shrink-0 flex items-center justify-between gap-2 px-2.5 pb-2 pt-[max(8px,env(safe-area-inset-top))] sm:px-4 sm:pb-2.5 sm:pt-[max(10px,env(safe-area-inset-top))] bg-[var(--panel-head-bg)] text-[var(--panel-head-fg)] border-b border-[var(--panel-head-border)] border-t-[3px] border-t-[#f3c704] flex-nowrap">
         <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 overflow-hidden flex-nowrap">
           <Button variant="topbar" onClick={onClose} className="!px-2 sm:!px-3 !py-1 !text-[11.5px] sm:!text-[12px]">
             ← 返回
@@ -357,7 +357,7 @@ export function WorkDetailPage({
         <div className="flex items-center gap-1.5 shrink-0 flex-nowrap">
           {isAdmin && work && (
             <Button variant="topbar" onClick={openEditor} className="!px-2 sm:!px-3 !py-1 !text-[11.5px] sm:!text-[12px]">
-              ✎ 编辑信息
+              编辑信息
             </Button>
           )}
         </div>
@@ -636,7 +636,7 @@ export function WorkDetailPage({
             compactLockRef.current = Date.now() + 360;
           }
         }}
-        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-3 pt-3 pb-24 sm:px-5 sm:pt-4"
+        className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain px-3 pt-3 pb-[calc(96px+env(safe-area-inset-bottom))] sm:px-5 sm:pt-4"
       >
         {work && media && (
           <div key={activeTab} className={tabAnim || 'ef-anim-page'}>

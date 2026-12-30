@@ -73,6 +73,9 @@ export interface WorkSummary {
   image_count: number;
   video_count: number;
   doc_count?: number;
+  subtitle_count?: number;
+  scraped?: boolean;
+  created_at?: string;
   has_subtitle: boolean;
   cover_path?: string;
   updated_at?: string;
@@ -170,6 +173,7 @@ export interface ScanStatus {
   scrape_failed: number;
   pruned: number;
   current_item?: string;
+  last_started_at?: string;
   last_done_at?: string;
   last_error?: string;
 }
@@ -195,7 +199,9 @@ export interface FacetsData {
 
 export interface PlaylistInfo {
   id: number;
+  user_id?: number;
   name: string;
+  created_at?: string;
   work_count: number;
 }
 

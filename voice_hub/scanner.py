@@ -114,6 +114,8 @@ def _contains_playable_media(directory: str) -> bool:
     for root, dirs, files in os.walk(directory):
         dirs[:] = [d for d in dirs if not _should_skip_dir(d)]
         for fname in files:
+            if os.path.islink(os.path.join(root, fname)):
+                continue
             k = audio_probe.classify(fname)
             if k in (audio_probe.KIND_AUDIO, audio_probe.KIND_VIDEO):
                 return True
@@ -231,14 +233,14 @@ def _score_audio_folder(folder_name: str, files: list[str]) -> int:
 
 
 def _compute_dir_mtime(dir_path: str) -> float:
-    """Fast directory tree fingerprint using max mtime of work root and subdirs."""
+    """Directory tree fingerprint using the max mtime of contained dirs and files."""
     max_mt = 0.0
     try:
         max_mt = os.stat(dir_path).st_mtime
     except OSError:
         return 0.0
     try:
-        for root, dirs, _ in os.walk(dir_path):
+        for root, dirs, files in os.walk(dir_path):
             dirs[:] = [d for d in dirs if not _should_skip_dir(d)]
             try:
                 mt = os.stat(root).st_mtime
@@ -246,6 +248,16 @@ def _compute_dir_mtime(dir_path: str) -> float:
                     max_mt = mt
             except OSError:
                 pass
+            for fname in files:
+                full = os.path.join(root, fname)
+                if os.path.islink(full):
+                    continue
+                try:
+                    mt = os.stat(full).st_mtime
+                    if mt > max_mt:
+                        max_mt = mt
+                except OSError:
+                    pass
     except OSError:
         pass
     return round(max_mt, 3)
@@ -271,10 +283,12 @@ def inspect_work_dir(dw: dict[str, str], dir_mtime: float | None = None) -> dict
         dirs[:] = [d for d in dirs if not _should_skip_dir(d)]
         rel_dir = os.path.relpath(root, dir_path).replace(os.sep, "/")
         for fname in files:
+            full = os.path.join(root, fname)
+            if os.path.islink(full):
+                continue
             kind = audio_probe.classify(fname)
             if kind == audio_probe.KIND_OTHER:
                 continue
-            full = os.path.join(root, fname)
             if kind == audio_probe.KIND_AUDIO:
                 track_count += 1
                 audio_stems.add(_strip_all_ext(fname))
@@ -390,7 +404,7 @@ def build_work_media(work_dir: str) -> dict[str, Any]:
         return empty
 
     try:
-        dir_mtime = os.path.getmtime(work_dir)
+        dir_mtime = _compute_dir_mtime(work_dir)
     except OSError:
         return empty
 
@@ -409,10 +423,12 @@ def build_work_media(work_dir: str) -> dict[str, Any]:
         rel_dir = os.path.relpath(root, work_dir).replace(os.sep, "/")
         folder = "根目录" if rel_dir == "." else rel_dir
         for fname in files:
+            full = os.path.join(root, fname)
+            if os.path.islink(full):
+                continue
             kind = audio_probe.classify(fname)
             if kind == audio_probe.KIND_OTHER:
                 continue
-            full = os.path.join(root, fname)
             try:
                 sz = os.path.getsize(full)
             except OSError:
@@ -735,7 +751,7 @@ class ScanManager:
                                 self._status["added"] += 1
 
             # Only prune missing works when all configured roots are online/accessible
-            if works and not missing_roots:
+            if not missing_roots:
                 pruned = self.store.prune_missing_works(valid_rjs)
                 with self._lock:
                     self._status["pruned"] = pruned

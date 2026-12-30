@@ -102,11 +102,17 @@ export function LibraryPage({
     });
   }, [works]);
 
+  // A filter or paged-list change invalidates prior selections; waterfall "page"
+  // is only an append cursor, so loading more must preserve the current selection.
+  const selectionPageKey = prefs.libraryLayout === 'waterfall' ? 0 : page;
+  useEffect(() => {
+    setSelectedIds(new Set());
+  }, [filters, prefs.libraryLayout, prefs.pageSize, selectionPageKey]);
+
   const toggleBatchMode = () => {
-    setBatchMode(prev => {
-      if (prev) setSelectedIds(new Set());
-      return !prev;
-    });
+    const next = !batchMode;
+    setBatchMode(next);
+    if (!next) setSelectedIds(new Set());
   };
 
   const toggleSelectedId = (id: number) => {
@@ -228,6 +234,8 @@ export function LibraryPage({
         ? 'ef-active-accent bg-[var(--accent-ui)] border-[var(--accent-ui)] text-[var(--accent-ui-ink)]'
         : 'bg-[var(--surface)] border-[var(--border-strong)] text-[var(--text-2)] hover:text-[var(--text)] hover:border-[var(--accent-ui)]'
     }`;
+  const allVisibleSelected =
+    works.length > 0 && works.every(w => selectedIds.has(w.id));
 
   return (
     <section className="ef-anim-page w-full flex flex-col gap-4">
@@ -385,7 +393,7 @@ export function LibraryPage({
               size="sm"
               variant="outline"
               onClick={() => {
-                if (selectedIds.size === works.length) setSelectedIds(new Set());
+                if (allVisibleSelected) setSelectedIds(new Set());
                 else setSelectedIds(new Set(works.map(w => w.id)));
               }}
             >

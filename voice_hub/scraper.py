@@ -17,35 +17,54 @@ _USER_AGENT = (
 )
 
 
+def _validate_cover_url(url: str) -> None:
+    try:
+        u = urlsplit(url)
+        host = (u.hostname or "").lower()
+        port = u.port
+    except ValueError:
+        raise ValueError("非法封面地址")
+    if u.scheme not in ("http", "https") or not host:
+        raise ValueError("封面地址必须为 http/https")
+    if u.username or u.password or (port is not None and port not in (80, 443)):
+        raise ValueError("非法封面地址")
+    allowed = ("dlsite.com", "dlsite.jp", "dlsite.net")
+    if not any(host == d or host.endswith("." + d) for d in allowed):
+        raise ValueError("封面地址域名不受信任")
+
+
+class _CoverRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Validate every DLsite redirect hop before urllib issues the next request."""
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        _validate_cover_url(newurl)
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 class DLsiteScraper:
     def __init__(self, proxy_url: str = ""):
         self.proxy_url = (proxy_url or "").strip()
-        if self.proxy_url:
-            self._opener = urllib.request.build_opener(
-                urllib.request.ProxyHandler(
-                    {"http": self.proxy_url, "https": self.proxy_url}
-                )
-            )
-        else:
-            self._opener = urllib.request.build_opener(
-                urllib.request.ProxyHandler({})
-            )
+        proxy_handler = urllib.request.ProxyHandler(
+            {"http": self.proxy_url, "https": self.proxy_url}
+            if self.proxy_url
+            else {}
+        )
+        self._opener = urllib.request.build_opener(
+            proxy_handler,
+            _CoverRedirectHandler(),
+        )
+        self._cover_opener = urllib.request.build_opener(
+            urllib.request.ProxyHandler(
+                {"http": self.proxy_url, "https": self.proxy_url}
+                if self.proxy_url
+                else {}
+            ),
+            _CoverRedirectHandler(),
+        )
 
     @staticmethod
     def _validate_cover_url(url: str) -> None:
-        try:
-            u = urlsplit(url)
-            host = (u.hostname or "").lower()
-            port = u.port
-        except ValueError:
-            raise ValueError("非法封面地址")
-        if u.scheme not in ("http", "https") or not host:
-            raise ValueError("封面地址必须为 http/https")
-        if u.username or u.password or (port is not None and port not in (80, 443)):
-            raise ValueError("非法封面地址")
-        allowed = ("dlsite.com", "dlsite.jp", "dlsite.net")
-        if not any(host == d or host.endswith("." + d) for d in allowed):
-            raise ValueError("封面地址域名不受信任")
+        _validate_cover_url(url)
 
     def _get(self, url: str, timeout: int = 20, *, cover: bool = False) -> bytes:
         if cover:
@@ -62,7 +81,8 @@ class DLsiteScraper:
                 },
             )
             try:
-                with self._opener.open(req, timeout=timeout) as resp:
+                opener = self._cover_opener if cover else self._opener
+                with opener.open(req, timeout=timeout) as resp:
                     if cover:
                         self._validate_cover_url(str(resp.geturl() or url))
                     return resp.read()
