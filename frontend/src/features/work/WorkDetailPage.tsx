@@ -561,7 +561,7 @@ export function WorkDetailPage({
         )}
 
         {/* Sticky Media Tabs */}
-        <div className="vh-hide-sb flex gap-1 overflow-x-auto border-t border-[var(--border)] pt-1">
+        <div className="ef-hide-sb flex gap-1 overflow-x-auto border-t border-[var(--border)] pt-1">
           {visibleTabs.map(t => {
             const active = activeTab === t.id;
             return (

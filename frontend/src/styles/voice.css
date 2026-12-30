@@ -141,14 +141,6 @@
   pointer-events: auto;
 }
 
-/* Hide horizontal scrollbar on media tab strip */
-.vh-hide-sb {
-  scrollbar-width: none;
-}
-.vh-hide-sb::-webkit-scrollbar {
-  display: none;
-}
-
 @media (max-width: 900px) {
   .vh-works-grid,
   .vh-works-grid.density-comfortable,

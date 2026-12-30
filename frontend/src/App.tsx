@@ -834,7 +834,7 @@ function VoiceHubWorkspace({
   return (
     <AppShell
       brandTitle="VOICE HUB"
-      brandVersion="V0.7.3"
+      brandVersion="V0.7.4"
       brandSub="ENDFIELD // ACOUSTIC ARCHIVE TERMINAL"
       navItems={NAV_ITEMS}
       activeTab={activeTab}

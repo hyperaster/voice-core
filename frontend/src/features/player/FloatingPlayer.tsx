@@ -229,7 +229,7 @@ export function FloatingPlayer({ onOpenWork, onOpenCollect }: FloatingPlayerProp
           {player.viewMode === 'lyrics' && (
             <div
               ref={lyricsBoxRef}
-              className="ef-anim-fade vh-hide-sb h-full overflow-y-auto overscroll-contain p-3 flex flex-col gap-2"
+              className="ef-anim-fade ef-hide-sb h-full overflow-y-auto overscroll-contain p-3 flex flex-col gap-2"
             >
               {player.subtitles.length === 0 ? (
                 <div className="h-full grid place-items-center text-[12px] text-[var(--text-3)] text-center px-4">
@@ -256,7 +256,7 @@ export function FloatingPlayer({ onOpenWork, onOpenCollect }: FloatingPlayerProp
           )}
 
           {player.viewMode === 'queue' && (
-            <div className="ef-anim-fade vh-hide-sb h-full overflow-y-auto overscroll-contain flex flex-col">
+            <div className="ef-anim-fade ef-hide-sb h-full overflow-y-auto overscroll-contain flex flex-col">
               <div className="sticky top-0 flex items-center justify-between px-3 py-1.5 bg-[var(--surface)] border-b border-[var(--border)] ef-mono text-[11px] font-bold text-[var(--text-2)]">
                 <span>当前播放队列</span>
                 <span>{player.tracks.length} 轨</span>
