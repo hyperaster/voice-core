@@ -107,6 +107,7 @@ export function WorkCard({
   }, [cov]);
   const circleTxt = w.circle || '未分类社团';
   const vaTxt = w.vas?.length ? `CV: ${w.vas.slice(0, 3).join(' / ')}` : 'CV: —';
+  const primaryTags = (w.tags || []).map(t => String(t || '').trim()).filter(Boolean).slice(0, 3);
   const progPct =
     w.play_status === 'listened'
       ? 100
@@ -176,7 +177,7 @@ export function WorkCard({
 
         {/* Bottom-right Badges */}
         {prefs.showBadges && (
-          <div className="absolute bottom-[6px] right-[6px] flex gap-1">
+          <div className="absolute bottom-[8px] right-[6px] flex gap-1">
             {w.age_rating === 'r18' && (
               <span className="px-1.5 py-[1px] ef-mono text-[10px] font-bold bg-[#2a2e37] text-[#f3c704] border border-[rgba(243,199,4,0.45)]">
                 R-18
@@ -204,13 +205,27 @@ export function WorkCard({
             )}
           </div>
         )}
+
+        {/* Thin progress strip along bottom edge */}
+        <div
+          title={
+            progPct > 0
+              ? w.play_status === 'listened'
+                ? '已听完'
+                : `已播进度 ${fmtDur(w.position_sec || 0)}`
+              : undefined
+          }
+          className="absolute left-0 right-0 bottom-0 h-[3px] bg-[rgba(0,0,0,0.5)]"
+        >
+          {progPct > 0 && <div className="h-full bg-[var(--accent-ui)]" style={{ width: `${progPct}%` }} />}
+        </div>
       </div>
 
       {/* Card Body */}
       <div className="flex flex-col gap-1 flex-1 min-w-0 px-2.5 py-2">
         <div
           title={w.title}
-          className="text-[13px] font-bold leading-[1.35] text-[var(--text)] break-words overflow-hidden line-clamp-2"
+          className="text-[13px] font-bold leading-[1.35] min-h-[35px] text-[var(--text)] break-words overflow-hidden line-clamp-2"
         >
           {w.title}
         </div>
@@ -223,16 +238,22 @@ export function WorkCard({
             <div title={vaTxt} className="text-[11.5px] text-[var(--text-3)] truncate">
               {vaTxt}
             </div>
+            <div className="flex items-center gap-1 min-w-0 h-[18px] overflow-hidden">
+              {primaryTags.length > 0 ? (
+                primaryTags.map(tag => (
+                  <span
+                    key={tag}
+                    title={tag}
+                    className="px-1.5 py-[1px] text-[10px] font-medium leading-[14px] bg-[var(--surface-3)] text-[var(--text-2)] border border-[var(--border)] whitespace-nowrap truncate"
+                  >
+                    {tag}
+                  </span>
+                ))
+              ) : (
+                <span className="text-[10px] text-[var(--text-3)] opacity-60 truncate">—</span>
+              )}
+            </div>
           </>
-        )}
-
-        {progPct > 0 && (
-          <div
-            title={w.play_status === 'listened' ? '已听完' : `已播进度 ${fmtDur(w.position_sec || 0)}`}
-            className="h-[3px] w-full bg-[var(--surface-3)] mt-0.5"
-          >
-            <div className="h-full bg-[var(--accent-ui)]" style={{ width: `${progPct}%` }} />
-          </div>
         )}
 
         {(prefs.showBadges || (canRemoveCustom && !batchMode)) && (

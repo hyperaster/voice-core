@@ -5,6 +5,12 @@ import { Button, Field, useToast } from '../../components/endfield';
 
 import type { ThemeMode } from '../../hooks/useTheme';
 
+interface AndroidServerBridge {
+  getServerUrl?: () => string;
+  setServerUrl?: (url: string) => string | boolean | void;
+  openServerSetup?: () => void;
+}
+
 interface AuthGateProps {
   mode: 'setup' | 'login';
   theme?: ThemeMode;
@@ -13,11 +19,42 @@ interface AuthGateProps {
 
 export function AuthGate({ mode, theme = 'dark', onAuthed }: AuthGateProps) {
   const { toast } = useToast();
+  const bridge =
+    typeof window !== 'undefined'
+      ? (window as Window & { __EF_ANDROID_BRIDGE__?: AndroidServerBridge }).__EF_ANDROID_BRIDGE__
+      : undefined;
+  const hasServerBridge = Boolean(bridge?.setServerUrl || bridge?.openServerSetup);
+
+  const [serverUrl, setServerUrl] = useState(() => {
+    try {
+      return bridge?.getServerUrl?.() || '';
+    } catch {
+      return '';
+    }
+  });
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [password2, setPassword2] = useState('');
   const [err, setErr] = useState('');
   const [busy, setBusy] = useState(false);
+
+  const handleSwitchServer = () => {
+    setErr('');
+    if (bridge?.setServerUrl) {
+      try {
+        const res = bridge.setServerUrl(serverUrl.trim());
+        if (res === false) {
+          setErr('服务器地址切换失败，请检查地址格式');
+        } else if (typeof res === 'string' && res.trim()) {
+          setErr(res.trim());
+        }
+      } catch (e2) {
+        setErr(e2 instanceof Error ? e2.message : String(e2));
+      }
+      return;
+    }
+    bridge?.openServerSetup?.();
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -68,6 +105,23 @@ export function AuthGate({ mode, theme = 'dark', onAuthed }: AuthGateProps) {
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 flex flex-col gap-4">
+          {hasServerBridge && (
+            <div className="pb-4 border-b border-[var(--border)] flex flex-col gap-2">
+              <div className="flex items-end gap-2">
+                <div className="flex-1 min-w-0">
+                  <Field
+                    label="SERVER URL // 服务器地址"
+                    value={serverUrl}
+                    onChange={e => setServerUrl(e.target.value)}
+                    placeholder="https://voice.example.com"
+                  />
+                </div>
+                <Button type="button" variant="outline" onClick={handleSwitchServer} className="shrink-0">
+                  切换连接
+                </Button>
+              </div>
+            </div>
+          )}
           <Field
             label={mode === 'setup' ? '管理员账号' : '登录账号'}
             allowAutofill

@@ -948,22 +948,33 @@ class VoiceHubHandler(BaseHTTPRequestHandler):
                     return
                 cfg = self.server.store.get_settings()
                 for key in (
+                    "notify_channel",
                     "ntfy_host",
                     "ntfy_base",
                     "ntfy_topic",
                     "ntfy_token",
                     "public_url",
                     "ntfy_enabled",
+                    "mail_to",
+                    "mail_relay_host",
+                    "mail_from",
+                    "mail_security",
+                    "mail_username",
+                    "mail_subject_prefix",
                 ):
                     if key in body:
                         cfg[key] = body[key]
+                if "mail_password" in body:
+                    raw_pwd = body.get("mail_password")
+                    if raw_pwd is not None and str(raw_pwd).strip() not in ("__KEEP__", "********"):
+                        cfg["mail_password"] = str(raw_pwd)
                 try:
                     detail = ntfy.push_card(
                         cfg,
                         {
                             "title": "[VOICE HUB] 推送通道测试",
                             "message": (
-                                f"VOICE HUB 内置 NTFY 推送测试成功。\n"
+                                f"VOICE HUB 通知推送测试成功。\n"
                                 f"触发账号：{u['username']}\n"
                                 f"时间：{now_iso()}"
                             ),
@@ -1485,11 +1496,21 @@ class VoiceHubHandler(BaseHTTPRequestHandler):
 
         self._send_json(405, {"error": "method not allowed"})
 
+    @staticmethod
+    def _sanitize_admin_settings(cfg: dict[str, Any]) -> dict[str, Any]:
+        out = dict(cfg)
+        out.pop("jwt_secret", None)
+        has_pwd = bool(out.get("mail_password", ""))
+        out["mail_password"] = ""
+        out["mail_has_password"] = has_pwd
+        out["mail_relay_env_configured"] = bool(os.environ.get("MAIL_RELAY_HOST", "").strip())
+        out["mail_from_env_configured"] = bool(os.environ.get("MAIL_FROM", "").strip())
+        return out
+
     def _handle_admin_settings(self, method: str) -> None:
         if method == "GET":
             cfg = self.server.store.get_settings()
-            cfg.pop("jwt_secret", None)
-            self._send_json(200, {"settings": cfg})
+            self._send_json(200, {"settings": self._sanitize_admin_settings(cfg)})
             return
         if method == "PUT":
             body, err = self._read_json()
@@ -1505,7 +1526,7 @@ class VoiceHubHandler(BaseHTTPRequestHandler):
             self.server.thumb_cache.set_max_bytes(
                 int(saved.get("cache_limit_mb", 512)) * 1024 * 1024
             )
-            self._send_json(200, {"ok": True, "settings": saved})
+            self._send_json(200, {"ok": True, "settings": self._sanitize_admin_settings(saved)})
             return
         self._send_json(405, {"error": "method not allowed"})
 

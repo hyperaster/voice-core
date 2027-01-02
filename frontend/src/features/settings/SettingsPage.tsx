@@ -78,11 +78,23 @@ export function SettingsPage({
   const [watchInterval, setWatchInterval] = useState(30);
   const [autoScrape, setAutoScrape] = useState(false);
 
+  const [notifyChannel, setNotifyChannel] = useState<'ntfy' | 'email'>('ntfy');
   const [ntfyEnabled, setNtfyEnabled] = useState(false);
   const [ntfyHost, setNtfyHost] = useState('');
   const [ntfyBase, setNtfyBase] = useState('');
   const [ntfyTopic, setNtfyTopic] = useState('');
   const [ntfyToken, setNtfyToken] = useState('');
+  const [mailTo, setMailTo] = useState('');
+  const [mailRelayHost, setMailRelayHost] = useState('');
+  const [mailFrom, setMailFrom] = useState('');
+  const [mailSecurity, setMailSecurity] = useState<'none' | 'starttls' | 'ssl'>('none');
+  const [mailUsername, setMailUsername] = useState('');
+  const [mailPassword, setMailPassword] = useState('');
+  const [mailSubjectPrefix, setMailSubjectPrefix] = useState('[VOICE HUB]');
+  const [mailRelayEnvConfigured, setMailRelayEnvConfigured] = useState(false);
+  const [mailFromEnvConfigured, setMailFromEnvConfigured] = useState(false);
+  const [mailHasPassword, setMailHasPassword] = useState(false);
+  const [showAdvancedSmtp, setShowAdvancedSmtp] = useState(false);
   const [publicUrl, setPublicUrl] = useState('');
   const [ntfyTest, setNtfyTest] = useState<{ kind: '' | 'ok' | 'err'; text: string } | null>(null);
   const [cacheStats, setCacheStats] = useState<CacheStats | null>(null);
@@ -98,11 +110,23 @@ export function SettingsPage({
     setScanDepth(Number(c.scan_depth) || 2);
     setWatchInterval(Number(c.watch_interval_min) || 0);
     setAutoScrape(Boolean(c.auto_scrape));
+    setNotifyChannel(c.notify_channel === 'email' ? 'email' : 'ntfy');
     setNtfyEnabled(Boolean(c.ntfy_enabled));
     setNtfyHost(c.ntfy_host || '');
     setNtfyBase(c.ntfy_base || '');
     setNtfyTopic(c.ntfy_topic || '');
     setNtfyToken(c.ntfy_token || '');
+    setMailTo(c.mail_to || '');
+    setMailRelayHost(c.mail_relay_host || '');
+    setMailFrom(c.mail_from || '');
+    const sec = c.mail_security;
+    setMailSecurity(sec === 'starttls' || sec === 'ssl' ? sec : 'none');
+    setMailUsername(c.mail_username || '');
+    setMailPassword('');
+    setMailSubjectPrefix(c.mail_subject_prefix || '[VOICE HUB]');
+    setMailRelayEnvConfigured(Boolean(c.mail_relay_env_configured));
+    setMailFromEnvConfigured(Boolean(c.mail_from_env_configured));
+    setMailHasPassword(Boolean(c.mail_has_password));
     setPublicUrl(c.public_url || '');
   }, []);
 
@@ -160,15 +184,42 @@ export function SettingsPage({
 
   const dirtyNtfy = useMemo(() => {
     if (!adminCfg) return false;
+    const savedChannel = adminCfg.notify_channel === 'email' ? 'email' : 'ntfy';
+    const savedSec =
+      adminCfg.mail_security === 'starttls' || adminCfg.mail_security === 'ssl' ? adminCfg.mail_security : 'none';
     return (
+      notifyChannel !== savedChannel ||
       ntfyEnabled !== Boolean(adminCfg.ntfy_enabled) ||
       ntfyHost.trim() !== (adminCfg.ntfy_host || '') ||
       ntfyBase.trim() !== (adminCfg.ntfy_base || '') ||
       ntfyTopic.trim() !== (adminCfg.ntfy_topic || '') ||
       ntfyToken.trim() !== (adminCfg.ntfy_token || '') ||
+      mailTo.trim() !== (adminCfg.mail_to || '') ||
+      mailRelayHost.trim() !== (adminCfg.mail_relay_host || '') ||
+      mailFrom.trim() !== (adminCfg.mail_from || '') ||
+      mailSecurity !== savedSec ||
+      mailUsername.trim() !== (adminCfg.mail_username || '') ||
+      mailPassword !== '' ||
+      (mailSubjectPrefix.trim() || '[VOICE HUB]') !== (adminCfg.mail_subject_prefix || '[VOICE HUB]') ||
       publicUrl.trim() !== (adminCfg.public_url || '')
     );
-  }, [adminCfg, ntfyEnabled, ntfyHost, ntfyBase, ntfyTopic, ntfyToken, publicUrl]);
+  }, [
+    adminCfg,
+    notifyChannel,
+    ntfyEnabled,
+    ntfyHost,
+    ntfyBase,
+    ntfyTopic,
+    ntfyToken,
+    mailTo,
+    mailRelayHost,
+    mailFrom,
+    mailSecurity,
+    mailUsername,
+    mailPassword,
+    mailSubjectPrefix,
+    publicUrl,
+  ]);
 
   useEffect(() => {
     if (!dirtyProxy && !dirtyScanner && !dirtyNtfy) return;
@@ -327,7 +378,7 @@ export function SettingsPage({
             label="NOTIFY // 推送通知"
             value={ntfyEnabled ? 'ENABLED' : 'OFF'}
             tone={ntfyEnabled ? 'ok' : 'default'}
-            sub="NTFY 上新推送状态"
+            sub={notifyChannel === 'email' ? '邮件转发上新推送状态' : 'NTFY 上新推送状态'}
           />
         )}
       </div>
@@ -844,10 +895,27 @@ export function SettingsPage({
         </Panel>
         ) : null;
 
+        const buildNotifyPayload = () => ({
+          notify_channel: notifyChannel,
+          ntfy_enabled: ntfyEnabled,
+          ntfy_host: ntfyHost.trim(),
+          ntfy_base: ntfyBase.trim(),
+          ntfy_topic: ntfyTopic.trim(),
+          ntfy_token: ntfyToken.trim(),
+          mail_to: mailTo.trim(),
+          mail_relay_host: mailRelayHost.trim(),
+          mail_from: mailFrom.trim(),
+          mail_security: mailSecurity,
+          mail_username: mailUsername.trim(),
+          mail_password: mailPassword !== '' ? mailPassword : mailHasPassword ? '__KEEP__' : '',
+          mail_subject_prefix: mailSubjectPrefix.trim() || '[VOICE HUB]',
+          public_url: publicUrl.trim(),
+        });
+
         const panelNtfy = user.is_admin ? (
         <Panel
           idx="05"
-          title="NTFY // 通知推送设置"
+          title="NOTIFY // 通知推送设置"
           tag={dirtyNtfy ? 'UNSAVED' : ntfyEnabled ? 'ENABLED' : 'OFF'}
           tagTone={dirtyNtfy ? 'warn' : ntfyEnabled ? 'ok' : ''}
           bodyClassName="p-4"
@@ -855,18 +923,7 @@ export function SettingsPage({
           <form
             onSubmit={e => {
               e.preventDefault();
-              void saveAdminMerged(
-                'ntfy',
-                {
-                  ntfy_enabled: ntfyEnabled,
-                  ntfy_host: ntfyHost.trim(),
-                  ntfy_base: ntfyBase.trim(),
-                  ntfy_topic: ntfyTopic.trim(),
-                  ntfy_token: ntfyToken.trim(),
-                  public_url: publicUrl.trim(),
-                },
-                '通知推送配置已保存',
-              );
+              void saveAdminMerged('ntfy', buildNotifyPayload(), '通知推送配置已保存');
             }}
             className="flex flex-col gap-3.5"
           >
@@ -874,50 +931,179 @@ export function SettingsPage({
               title="启用通知推送"
               desc={
                 <>
-                  <div>开启：新作品入库时自动向目标话题推送通知卡片。</div>
+                  <div>开启：新作品入库时自动通过所选通道发送通知。</div>
                   <div>关闭：停用推送服务，仅在界面记录状态。</div>
                 </>
               }
               control={<Switch checked={ntfyEnabled} onCheckedChange={setNtfyEnabled} />}
             />
 
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-              <Field
-                label="内网直连地址"
-                value={ntfyHost}
-                onChange={e => setNtfyHost(e.target.value)}
-                hint="同网络环境下优先使用的推送服务地址。"
-              />
-              <Field
-                label="公网备用地址"
-                optional
-                value={ntfyBase}
-                onChange={e => setNtfyBase(e.target.value)}
-                hint="内网不可达时使用的外部回退地址。"
-              />
-              <Field
-                label="推送目标话题"
-                value={ntfyTopic}
-                onChange={e => setNtfyTopic(e.target.value)}
-                hint="不含空格的订阅主题名称。"
-              />
-              <Field
-                label="访问鉴权令牌"
-                optional
-                passwordToggle
-                value={ntfyToken}
-                onChange={e => setNtfyToken(e.target.value)}
-                hint="服务端启用访问控制时填写。"
-              />
-            </div>
-
-            <Field
-              label="外网访问地址"
-              optional
-              value={publicUrl}
-              onChange={e => setPublicUrl(e.target.value)}
-              hint="点击通知卡片后跳转的外部服务根地址。"
+            <PrefRow
+              title="通知通道"
+              desc="选择使用 NTFY 推送服务或邮件转发。"
+              control={
+                <OptionGroup<'ntfy' | 'email'>
+                  options={[
+                    { value: 'ntfy', label: 'NTFY 推送' },
+                    { value: 'email', label: '邮件转发' },
+                  ]}
+                  value={notifyChannel}
+                  onChange={setNotifyChannel}
+                  size="md"
+                />
+              }
             />
+
+            {notifyChannel === 'ntfy' ? (
+              <>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
+                  <Field
+                    label="内网直连地址"
+                    value={ntfyHost}
+                    onChange={e => setNtfyHost(e.target.value)}
+                    hint="同网络环境下优先使用的推送服务地址。"
+                  />
+                  <Field
+                    label="公网备用地址"
+                    optional
+                    value={ntfyBase}
+                    onChange={e => setNtfyBase(e.target.value)}
+                    hint="内网不可达时使用的外部回退地址。"
+                  />
+                  <Field
+                    label="推送目标话题"
+                    value={ntfyTopic}
+                    onChange={e => setNtfyTopic(e.target.value)}
+                    hint="不含空格的订阅主题名称。"
+                  />
+                  <Field
+                    label="访问鉴权令牌"
+                    optional
+                    passwordToggle
+                    value={ntfyToken}
+                    onChange={e => setNtfyToken(e.target.value)}
+                    hint="服务端启用访问控制时填写。"
+                  />
+                </div>
+
+                <Field
+                  label="外网访问地址"
+                  optional
+                  value={publicUrl}
+                  onChange={e => setPublicUrl(e.target.value)}
+                  hint="点击通知卡片后跳转的外部服务根地址。"
+                />
+              </>
+            ) : (
+              <div className="flex flex-col gap-3.5">
+                {mailRelayEnvConfigured && (
+                  <div className="flex items-center gap-2 px-3 py-2 border border-[rgba(0,255,162,0.45)] bg-[rgba(0,255,162,0.08)]">
+                    <span className="ef-mono text-[11px] font-bold text-[#00ffa2]">
+                      RELAY READY // 已接入内网邮件中继
+                    </span>
+                  </div>
+                )}
+
+                <div className={`grid grid-cols-1 ${mailRelayEnvConfigured ? '' : 'md:grid-cols-2'} gap-3.5`}>
+                  <Field
+                    label="通知接收邮箱"
+                    value={mailTo}
+                    onChange={e => setMailTo(e.target.value)}
+                    placeholder="you@example.com"
+                    hint="多个邮箱可用逗号分隔。"
+                  />
+                  {!mailRelayEnvConfigured && (
+                    <Field
+                      label="中继 / SMTP 地址（如 host:587）"
+                      value={mailRelayHost}
+                      onChange={e => setMailRelayHost(e.target.value)}
+                      placeholder="smtp.example.com:587"
+                      hint="支持 host 或 host:port 格式。"
+                    />
+                  )}
+                </div>
+
+                <div className="border border-[var(--border)] bg-[var(--surface-2)]">
+                  <button
+                    type="button"
+                    onClick={() => setShowAdvancedSmtp(v => !v)}
+                    className="w-full px-3 py-2 flex items-center justify-between text-left text-[12px] font-bold text-[var(--text-2)] hover:text-[var(--text)] cursor-pointer"
+                  >
+                    <span>高级 SMTP 选项</span>
+                    <span className="ef-mono text-[11px]">{showAdvancedSmtp ? '▾ 收起' : '▸ 展开'}</span>
+                  </button>
+                  {showAdvancedSmtp && (
+                    <div className="p-3 pt-2 border-t border-[var(--border)] flex flex-col gap-3">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        <Field
+                          label="中继 / SMTP 地址覆盖"
+                          optional
+                          value={mailRelayHost}
+                          onChange={e => setMailRelayHost(e.target.value)}
+                          placeholder="smtp.example.com:587"
+                          hint={mailRelayEnvConfigured ? '留空自动使用环境变量 MAIL_RELAY_HOST。' : '填写 host 或 host:port。'}
+                        />
+                        <div className="flex flex-col gap-1.5 min-w-0">
+                          <label className="text-[12.5px] font-bold text-[var(--text)]">加密模式</label>
+                          <OptionGroup<'none' | 'starttls' | 'ssl'>
+                            options={[
+                              { value: 'none', label: '无加密' },
+                              { value: 'starttls', label: 'STARTTLS' },
+                              { value: 'ssl', label: 'SSL' },
+                            ]}
+                            value={mailSecurity}
+                            onChange={setMailSecurity}
+                            size="md"
+                          />
+                        </div>
+                        <Field
+                          label="自定义发件人"
+                          optional
+                          value={mailFrom}
+                          onChange={e => setMailFrom(e.target.value)}
+                          placeholder="noreply@example.com"
+                          hint={
+                            mailFromEnvConfigured
+                              ? '留空自动使用环境变量 MAIL_FROM 或接收邮箱。'
+                              : '留空自动复用通知接收邮箱首个地址。'
+                          }
+                        />
+                        <Field
+                          label="主题前缀"
+                          optional
+                          value={mailSubjectPrefix}
+                          onChange={e => setMailSubjectPrefix(e.target.value)}
+                          placeholder="[VOICE HUB]"
+                        />
+                        <Field
+                          label="SMTP 账号"
+                          optional
+                          value={mailUsername}
+                          onChange={e => setMailUsername(e.target.value)}
+                          hint="仅需要认证的 SMTP 服务器填写。"
+                        />
+                        <Field
+                          label="SMTP 密码"
+                          optional
+                          passwordToggle
+                          value={mailPassword}
+                          onChange={e => setMailPassword(e.target.value)}
+                          placeholder={mailHasPassword ? '已保存密码（留空不覆盖）' : ''}
+                          hint={mailHasPassword ? '已保存密码；留空保持原密码不变。' : '对应 SMTP 登录密码或授权码。'}
+                        />
+                      </div>
+                      <Field
+                        label="外网访问地址"
+                        optional
+                        value={publicUrl}
+                        onChange={e => setPublicUrl(e.target.value)}
+                        hint="邮件内「查看详情」按钮跳转的外部服务根地址。"
+                      />
+                    </div>
+                  )}
+                </div>
+              </div>
+            )}
 
             <div className="pt-3 border-t border-[var(--border)] flex items-center justify-between gap-2 flex-wrap">
               {dirtyNtfy ? (
@@ -931,14 +1117,7 @@ export function SettingsPage({
                   onClick={async () => {
                     setNtfyTest({ kind: '', text: '正在发送测试通知...' });
                     try {
-                      const r = await voiceApi.testNtfy({
-                        ntfy_host: ntfyHost.trim(),
-                        ntfy_base: ntfyBase.trim(),
-                        ntfy_topic: ntfyTopic.trim(),
-                        ntfy_token: ntfyToken.trim(),
-                        public_url: publicUrl.trim(),
-                        ntfy_enabled: ntfyEnabled,
-                      });
+                      const r = await voiceApi.testNtfy(buildNotifyPayload());
                       setNtfyTest({
                         kind: r.ok ? 'ok' : 'err',
                         text: r.detail || (r.ok ? '推送成功' : '推送失败'),

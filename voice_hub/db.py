@@ -217,6 +217,9 @@ class Store:
 
     def _ensure_default_settings(self) -> None:
         default_root = os.environ.get("VH_LIBRARY_ROOT", "/library").strip() or "/library"
+        default_mail_sec = (os.environ.get("MAIL_SECURITY", "none") or "none").strip().lower()
+        if default_mail_sec not in ("none", "starttls", "ssl"):
+            default_mail_sec = "none"
         defaults = {
             "library_root": default_root,
             "scan_depth": "2",
@@ -225,11 +228,19 @@ class Store:
             "proxy_url": os.environ.get("VH_PROXY", "").strip(),
             "auto_scrape": "true",
             "watch_interval_min": "30",
+            "notify_channel": "ntfy",
             "ntfy_host": os.environ.get("VH_NTFY_HOST", "").strip(),
             "ntfy_base": os.environ.get("VH_NTFY_BASE", "").strip(),
             "ntfy_token": os.environ.get("VH_NTFY_TOKEN", "").strip(),
             "ntfy_topic": os.environ.get("VH_NTFY_TOPIC", "").strip(),
             "ntfy_enabled": "false",
+            "mail_to": "",
+            "mail_relay_host": "",
+            "mail_from": "",
+            "mail_security": default_mail_sec,
+            "mail_username": "",
+            "mail_password": "",
+            "mail_subject_prefix": "[VOICE HUB]",
             "public_url": os.environ.get("VH_PUBLIC_URL", "").strip(),
             "jwt_secret": secrets.token_hex(32),
         }
@@ -308,6 +319,16 @@ class Store:
         raw_proxy_url = m.get("proxy_url", "")
         fallback_root = m.get("library_root", "/library")
         library_roots = self._normalize_library_roots(m.get("library_roots", ""), fallback_root)
+        notify_channel = (m.get("notify_channel") or "ntfy").strip().lower()
+        if notify_channel not in ("ntfy", "email"):
+            notify_channel = "ntfy"
+        mail_security = (
+            m.get("mail_security")
+            or os.environ.get("MAIL_SECURITY", "none")
+            or "none"
+        ).strip().lower()
+        if mail_security not in ("none", "starttls", "ssl"):
+            mail_security = "none"
         return {
             "library_root": library_roots[0],
             "library_roots": library_roots,
@@ -317,11 +338,19 @@ class Store:
             "proxy_url": raw_proxy_url,
             "auto_scrape": to_bool("auto_scrape", True),
             "watch_interval_min": max(0, to_int("watch_interval_min", 30)),
+            "notify_channel": notify_channel,
             "ntfy_host": m.get("ntfy_host", ""),
             "ntfy_base": m.get("ntfy_base", ""),
             "ntfy_token": m.get("ntfy_token", ""),
             "ntfy_topic": m.get("ntfy_topic", ""),
             "ntfy_enabled": to_bool("ntfy_enabled", False),
+            "mail_to": m.get("mail_to", ""),
+            "mail_relay_host": m.get("mail_relay_host", ""),
+            "mail_from": m.get("mail_from", ""),
+            "mail_security": mail_security,
+            "mail_username": m.get("mail_username", ""),
+            "mail_password": m.get("mail_password", ""),
+            "mail_subject_prefix": m.get("mail_subject_prefix", "[VOICE HUB]") or "[VOICE HUB]",
             "public_url": m.get("public_url", ""),
             "jwt_secret": m.get("jwt_secret", ""),
         }
@@ -394,6 +423,21 @@ class Store:
         scan_depth = _cfg_int("scan_depth", "扫描深度", 1, 5)
         cache_limit_mb = _cfg_int("cache_limit_mb", "缓存上限", 32, 32768)
         watch_min = _cfg_int("watch_interval_min", "自动扫描间隔", 0, 525600)
+        notify_channel = _cfg_str("notify_channel").lower() or "ntfy"
+        if notify_channel not in ("ntfy", "email"):
+            raise ValueError("通知通道必须为 ntfy 或 email")
+        mail_security = _cfg_str("mail_security").lower() or "none"
+        if mail_security not in ("none", "starttls", "ssl"):
+            raise ValueError("邮件加密模式必须为 none、starttls 或 ssl")
+        if "mail_password" in cfg:
+            raw_pwd = cfg.get("mail_password")
+            if raw_pwd is None or str(raw_pwd).strip() in ("__KEEP__", "********"):
+                mail_password = str(cur.get("mail_password", ""))
+            else:
+                mail_password = str(raw_pwd)
+        else:
+            mail_password = str(cur.get("mail_password", ""))
+
         merged = {
             "library_root": roots[0],
             "library_roots": json.dumps(roots, ensure_ascii=False),
@@ -403,11 +447,19 @@ class Store:
             "proxy_url": _cfg_str("proxy_url"),
             "auto_scrape": "true" if _cfg_bool("auto_scrape", "自动刮削开关") else "false",
             "watch_interval_min": str(watch_min),
+            "notify_channel": notify_channel,
             "ntfy_host": _cfg_str("ntfy_host"),
             "ntfy_base": _cfg_str("ntfy_base"),
             "ntfy_token": _cfg_str("ntfy_token"),
             "ntfy_topic": _cfg_str("ntfy_topic"),
             "ntfy_enabled": "true" if _cfg_bool("ntfy_enabled", "NTFY 开关") else "false",
+            "mail_to": _cfg_str("mail_to"),
+            "mail_relay_host": _cfg_str("mail_relay_host"),
+            "mail_from": _cfg_str("mail_from"),
+            "mail_security": mail_security,
+            "mail_username": _cfg_str("mail_username"),
+            "mail_password": mail_password,
+            "mail_subject_prefix": _cfg_str("mail_subject_prefix") or "[VOICE HUB]",
             "public_url": _cfg_str("public_url"),
         }
         with self._write_lock, self._borrow() as conn:

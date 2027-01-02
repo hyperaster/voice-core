@@ -214,11 +214,22 @@ export interface AdminSettings {
   proxy_url: string;
   auto_scrape: boolean;
   watch_interval_min: number;
+  notify_channel?: 'ntfy' | 'email';
   ntfy_enabled: boolean;
   ntfy_host: string;
   ntfy_base: string;
   ntfy_topic: string;
   ntfy_token: string;
+  mail_to?: string;
+  mail_relay_host?: string;
+  mail_from?: string;
+  mail_security?: 'none' | 'starttls' | 'ssl';
+  mail_username?: string;
+  mail_password?: string;
+  mail_subject_prefix?: string;
+  mail_relay_env_configured?: boolean;
+  mail_from_env_configured?: boolean;
+  mail_has_password?: boolean;
   public_url: string;
 }
 

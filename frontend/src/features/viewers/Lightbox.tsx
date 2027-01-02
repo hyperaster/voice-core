@@ -3,6 +3,11 @@ import { createPortal } from 'react-dom';
 import { mediaThumbUrl, mediaUrl } from '../../api/client';
 import type { MediaImage } from '../../api/types';
 import { CloseRedButton } from '../../components/endfield';
+import {
+  type InertiaHandle,
+  TouchVelocityTracker,
+  startTouchInertia,
+} from '../../utils/touchInertia';
 
 export interface LightboxState {
   workId: number;
@@ -50,6 +55,15 @@ export function Lightbox({ session, onClose }: LightboxProps) {
   const wheelAccumRef = useRef(0);
   const wheelResetTimerRef = useRef<number | null>(null);
   const pendingViewResetRef = useRef<ViewMode | null>(null);
+  const velocityTrackerRef = useRef(new TouchVelocityTracker());
+  const inertiaRef = useRef<InertiaHandle | null>(null);
+
+  const cancelInertia = useCallback(() => {
+    inertiaRef.current?.cancel();
+    inertiaRef.current = null;
+  }, []);
+
+  useEffect(() => () => cancelInertia(), [cancelInertia]);
 
   const stateRef = useRef({ scale: 1, tx: 0, ty: 0, rotate: 0 });
   stateRef.current = { scale, tx, ty, rotate };
@@ -124,15 +138,17 @@ export function Lightbox({ session, onClose }: LightboxProps) {
     [getBounds],
   );
 
-  const resetTransform = useCallback((nextMode: ViewMode) => {
-    setScale(1);
+  const resetTransform = useCallback(
+    (nextMode: ViewMode) => {
+      cancelInertia();
+      setScale(1);
     setRotate(0);
     setFlipX(false);
     setTx(0);
     setTy(0);
     setSwipeOffset({ dx: 0, active: false });
     pendingViewResetRef.current = nextMode === 'fit-screen' ? null : nextMode;
-  }, []);
+  }, [cancelInertia]);
 
   useEffect(() => {
     if (!session) return;
@@ -149,6 +165,7 @@ export function Lightbox({ session, onClose }: LightboxProps) {
   const goTo = useCallback(
     (nextRaw: number, dir: -1 | 0 | 1 = 0) => {
       if (!total) return;
+      cancelInertia();
       const next = ((nextRaw % total) + total) % total;
       idxRef.current = next;
       setIdx(next);
@@ -158,7 +175,7 @@ export function Lightbox({ session, onClose }: LightboxProps) {
       setLoadErr(false);
       resetTransform(preferredMode);
     },
-    [total, preferredMode, resetTransform],
+    [total, preferredMode, resetTransform, cancelInertia],
   );
 
   // Scroll active thumb into center within the strip only (never scroll outer document)
@@ -176,6 +193,7 @@ export function Lightbox({ session, onClose }: LightboxProps) {
 
   const applyViewMode = useCallback(
     (nextMode: ViewMode) => {
+      cancelInertia();
       if (nextMode === 'fit-screen') {
         setScale(1);
         setTx(0);
@@ -268,6 +286,7 @@ export function Lightbox({ session, onClose }: LightboxProps) {
 
   const updateScaleClamped = useCallback(
     (nextRawScale: number) => {
+      cancelInertia();
       pendingViewResetRef.current = null;
       const next = clamp(nextRawScale, 1, MAX_SCALE);
       if (next <= 1.02) {
@@ -281,7 +300,7 @@ export function Lightbox({ session, onClose }: LightboxProps) {
       setTx(clamped.tx);
       setTy(clamped.ty);
     },
-    [clampOffsets],
+    [clampOffsets, cancelInertia],
   );
 
   const stepScaleBy25 = useCallback(
@@ -297,13 +316,14 @@ export function Lightbox({ session, onClose }: LightboxProps) {
 
   const rotateBy = useCallback(
     (delta: number) => {
+      cancelInertia();
       const nextRot = stateRef.current.rotate + delta;
       const clamped = clampOffsets(stateRef.current.tx, stateRef.current.ty, stateRef.current.scale, nextRot);
       setRotate(nextRot);
       setTx(clamped.tx);
       setTy(clamped.ty);
     },
-    [clampOffsets],
+    [clampOffsets, cancelInertia],
   );
 
   // Re-clamp on viewport resize / orientation change
@@ -541,6 +561,7 @@ export function Lightbox({ session, onClose }: LightboxProps) {
         }}
         onTouchStart={e => {
           if ((e.target as HTMLElement).closest('button')) return;
+          cancelInertia();
           if (e.touches.length === 2) {
             dragRef.current.edgeBlocked = false;
             dragRef.current.wasPinch = true;
@@ -572,6 +593,7 @@ export function Lightbox({ session, onClose }: LightboxProps) {
             dragRef.current.startY = e.touches[0].clientY;
             dragRef.current.baseX = stateRef.current.tx;
             dragRef.current.baseY = stateRef.current.ty;
+            velocityTrackerRef.current.reset(x, e.touches[0].clientY);
             setDragging(true);
           }
         }}
@@ -620,6 +642,7 @@ export function Lightbox({ session, onClose }: LightboxProps) {
 
             const { scale: curScale, rotate: curRot } = stateRef.current;
             if (curScale > 1.02) {
+              velocityTrackerRef.current.push(e.touches[0].clientX, e.touches[0].clientY);
               // Strictly clamped panning when zoomed/filled — never triggers prev/next swipe
               const clamped = clampOffsets(
                 dragRef.current.baseX + dx,
@@ -648,6 +671,7 @@ export function Lightbox({ session, onClose }: LightboxProps) {
               dragRef.current.startY = e.touches[0].clientY;
               dragRef.current.baseX = stateRef.current.tx;
               dragRef.current.baseY = stateRef.current.ty;
+              velocityTrackerRef.current.reset(e.touches[0].clientX, e.touches[0].clientY);
             }
             if (e.touches.length < 2) dragRef.current.pinchDist = 0;
             return;
@@ -703,10 +727,37 @@ export function Lightbox({ session, onClose }: LightboxProps) {
               goTo(dx < 0 ? idx + 1 : idx - 1, dx < 0 ? 1 : -1);
               return;
             }
+          } else if (
+            stateRef.current.scale > 1.02 &&
+            dragRef.current.gestureMode === 'pan' &&
+            dragRef.current.moved
+          ) {
+            const { vx, vy } = velocityTrackerRef.current.getVelocity();
+            if (vx !== 0 || vy !== 0) {
+              cancelInertia();
+              inertiaRef.current = startTouchInertia({
+                vx,
+                vy,
+                onStep: (stepDx, stepDy) => {
+                  const { scale: curScale, tx: curTx, ty: curTy, rotate: curRot } = stateRef.current;
+                  if (curScale <= 1.02) return false;
+                  const clamped = clampOffsets(curTx + stepDx, curTy + stepDy, curScale, curRot);
+                  if (clamped.tx === curTx && clamped.ty === curTy) {
+                    return false;
+                  }
+                  setTx(clamped.tx);
+                  setTy(clamped.ty);
+                },
+                onEnd: () => {
+                  inertiaRef.current = null;
+                },
+              });
+            }
           }
           setSwipeOffset({ dx: 0, active: false });
         }}
         onTouchCancel={() => {
+          cancelInertia();
           dragRef.current.pinchDist = 0;
           dragRef.current.pinchScale = 1;
           dragRef.current.wasPinch = false;
