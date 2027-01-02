@@ -23,6 +23,7 @@ interface SettingsPageProps {
   onUpdatePrefs: (patch: Partial<UserPrefs>, reloadLibrary?: boolean) => void;
   onUserUpdated: (user: UserInfo) => void;
   onTriggerPollScan: (assumeStarted?: boolean) => void;
+  onNotifyStreamChanged?: (streamMode: 'EMAIL' | 'NTFY' | 'NONE') => void;
 }
 
 function normalizeRoots(cfg: AdminSettings | null): string[] {
@@ -43,6 +44,7 @@ export function SettingsPage({
   onUpdatePrefs,
   onUserUpdated,
   onTriggerPollScan,
+  onNotifyStreamChanged,
 }: SettingsPageProps) {
   const { toast } = useToast();
   const { confirm } = useDialog();
@@ -317,6 +319,11 @@ export function SettingsPage({
           const fresh = await voiceApi.getCacheStats().catch(() => null);
           if (fresh) setCacheStats(fresh);
         }, 500);
+      }
+      if (panel === 'ntfy') {
+        const enabled = r.settings.ntfy_enabled ?? ntfyEnabled;
+        const ch = (r.settings.notify_channel ?? notifyChannel) === 'email' ? 'EMAIL' : 'NTFY';
+        onNotifyStreamChanged?.(enabled ? ch : 'NONE');
       }
       toast(okMsg);
     } catch (err) {
@@ -916,7 +923,7 @@ export function SettingsPage({
         <Panel
           idx="05"
           title="NOTIFY // 通知推送设置"
-          tag={dirtyNtfy ? 'UNSAVED' : ntfyEnabled ? 'ENABLED' : 'OFF'}
+          tag={dirtyNtfy ? 'UNSAVED' : ntfyEnabled ? (notifyChannel === 'email' ? 'EMAIL' : 'NTFY') : 'OFF'}
           tagTone={dirtyNtfy ? 'warn' : ntfyEnabled ? 'ok' : ''}
           bodyClassName="p-4"
         >
@@ -939,8 +946,8 @@ export function SettingsPage({
             />
 
             <PrefRow
-              title="通知通道"
-              desc="选择使用 NTFY 推送服务或邮件转发。"
+              title="通知渠道"
+              desc="单选使用 NTFY 推送或邮件转发通知。"
               control={
                 <OptionGroup<'ntfy' | 'email'>
                   options={[
@@ -949,7 +956,6 @@ export function SettingsPage({
                   ]}
                   value={notifyChannel}
                   onChange={setNotifyChannel}
-                  size="md"
                 />
               }
             />
@@ -997,28 +1003,25 @@ export function SettingsPage({
             ) : (
               <div className="flex flex-col gap-3.5">
                 {mailRelayEnvConfigured && (
-                  <div className="flex items-center gap-2 px-3 py-2 border border-[rgba(0,255,162,0.45)] bg-[rgba(0,255,162,0.08)]">
-                    <span className="ef-mono text-[11px] font-bold text-[#00ffa2]">
-                      RELAY READY // 已接入内网邮件中继
-                    </span>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="ef-tag ok">RELAY READY // 已接入内网邮件中继</span>
                   </div>
                 )}
 
                 <div className={`grid grid-cols-1 ${mailRelayEnvConfigured ? '' : 'md:grid-cols-2'} gap-3.5`}>
                   <Field
                     label="通知接收邮箱"
+                    type="email"
                     value={mailTo}
                     onChange={e => setMailTo(e.target.value)}
-                    placeholder="you@example.com"
-                    hint="多个邮箱可用逗号分隔。"
+                    hint="接收通知的目标邮箱地址，多个地址用英文逗号分隔。"
                   />
                   {!mailRelayEnvConfigured && (
                     <Field
-                      label="中继 / SMTP 地址（如 host:587）"
+                      label="中继服务地址"
                       value={mailRelayHost}
                       onChange={e => setMailRelayHost(e.target.value)}
-                      placeholder="smtp.example.com:587"
-                      hint="支持 host 或 host:port 格式。"
+                      hint="填写内网邮件中继或外部 SMTP 服务器地址与端口。"
                     />
                   )}
                 </div>
@@ -1030,42 +1033,46 @@ export function SettingsPage({
                     className="w-full px-3 py-2 flex items-center justify-between text-left text-[12px] font-bold text-[var(--text-2)] hover:text-[var(--text)] cursor-pointer"
                   >
                     <span>高级 SMTP 选项</span>
-                    <span className="ef-mono text-[11px]">{showAdvancedSmtp ? '▾ 收起' : '▸ 展开'}</span>
+                    <span className="ef-mono text-[11px] text-[var(--text-3)]">
+                      {showAdvancedSmtp ? '▲ 收起' : '▼ 展开'}
+                    </span>
                   </button>
                   {showAdvancedSmtp && (
                     <div className="p-3 pt-2 border-t border-[var(--border)] flex flex-col gap-3">
-                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                        <Field
-                          label="中继 / SMTP 地址覆盖"
-                          optional
-                          value={mailRelayHost}
-                          onChange={e => setMailRelayHost(e.target.value)}
-                          placeholder="smtp.example.com:587"
-                          hint={mailRelayEnvConfigured ? '留空自动使用环境变量 MAIL_RELAY_HOST。' : '填写 host 或 host:port。'}
-                        />
-                        <div className="flex flex-col gap-1.5 min-w-0">
-                          <label className="text-[12.5px] font-bold text-[var(--text)]">加密模式</label>
+                      <PrefRow
+                        title="加密模式"
+                        desc="内网邮件中继通常选择无加密，外部 SMTP 按服务商要求选择。"
+                        control={
                           <OptionGroup<'none' | 'starttls' | 'ssl'>
                             options={[
-                              { value: 'none', label: '无加密' },
+                              { value: 'none', label: '无加密（内网中继）' },
                               { value: 'starttls', label: 'STARTTLS' },
-                              { value: 'ssl', label: 'SSL' },
+                              { value: 'ssl', label: 'SSL/TLS' },
                             ]}
                             value={mailSecurity}
                             onChange={setMailSecurity}
-                            size="md"
                           />
-                        </div>
+                        }
+                      />
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                        {mailRelayEnvConfigured && (
+                          <Field
+                            label="中继地址覆盖"
+                            optional
+                            value={mailRelayHost}
+                            onChange={e => setMailRelayHost(e.target.value)}
+                            hint="留空沿用环境变量配置的内网邮件中继。"
+                          />
+                        )}
                         <Field
                           label="自定义发件人"
                           optional
                           value={mailFrom}
                           onChange={e => setMailFrom(e.target.value)}
-                          placeholder="noreply@example.com"
                           hint={
                             mailFromEnvConfigured
-                              ? '留空自动使用环境变量 MAIL_FROM 或接收邮箱。'
-                              : '留空自动复用通知接收邮箱首个地址。'
+                              ? '已配置环境变量发件人，留空即沿用。'
+                              : '留空默认复用首个收件邮箱地址。'
                           }
                         />
                         <Field
@@ -1073,14 +1080,14 @@ export function SettingsPage({
                           optional
                           value={mailSubjectPrefix}
                           onChange={e => setMailSubjectPrefix(e.target.value)}
-                          placeholder="[VOICE HUB]"
+                          hint="附加在通知邮件标题最前方的标识前缀。"
                         />
                         <Field
                           label="SMTP 账号"
                           optional
                           value={mailUsername}
                           onChange={e => setMailUsername(e.target.value)}
-                          hint="仅需要认证的 SMTP 服务器填写。"
+                          hint="仅外部 SMTP 服务器需要鉴权时填写。"
                         />
                         <Field
                           label="SMTP 密码"
@@ -1088,8 +1095,11 @@ export function SettingsPage({
                           passwordToggle
                           value={mailPassword}
                           onChange={e => setMailPassword(e.target.value)}
-                          placeholder={mailHasPassword ? '已保存密码（留空不覆盖）' : ''}
-                          hint={mailHasPassword ? '已保存密码；留空保持原密码不变。' : '对应 SMTP 登录密码或授权码。'}
+                          hint={
+                            mailHasPassword
+                              ? '已保存密码，留空保持不变。'
+                              : '对应 SMTP 登录密码或授权码。'
+                          }
                         />
                       </div>
                       <Field

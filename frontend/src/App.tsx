@@ -271,6 +271,7 @@ function VoiceHubWorkspace({
   const [colRefresh, setColRefresh] = useState(0);
 
   const [openWorkId, setOpenWorkId] = useState<number | null>(initialRoute.workId);
+  const [streamMode, setStreamMode] = useState<'EMAIL' | 'NTFY' | 'NONE'>('NONE');
   const [collectWork, setCollectWork] = useState<WorkSummary | null>(null);
   const [lightboxSession, setLightboxSession] = useState<LightboxState | null>(null);
   const [previewSession, setPreviewSession] = useState<PreviewSession | null>(null);
@@ -596,6 +597,29 @@ function VoiceHubWorkspace({
     };
   }, [loadStats, user.is_admin, pollScanStatus, restoreSession]);
 
+  useEffect(() => {
+    if (!user.is_admin) {
+      setStreamMode('NONE');
+      return;
+    }
+    let cancelled = false;
+    voiceApi
+      .getAdminSettings()
+      .then(res => {
+        if (cancelled) return;
+        const s = res?.settings;
+        if (!s?.ntfy_enabled) {
+          setStreamMode('NONE');
+        } else {
+          setStreamMode(s.notify_channel === 'email' ? 'EMAIL' : 'NTFY');
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [user.is_admin]);
+
   // Reload dynamic cross-filtered facets whenever non-sort filters change
   useEffect(() => {
     void loadFacets(filters);
@@ -828,13 +852,13 @@ function VoiceHubWorkspace({
   const sysMeta = [
     { label: 'ENGINE', value: 'PYTHON 3.12' },
     { label: 'UI', value: 'REACT 19' },
-    { label: 'STREAM', value: 'NTFY' },
+    user.is_admin ? { label: 'STREAM', value: streamMode } : { label: 'ROLE', value: 'USER' },
   ];
 
   return (
     <AppShell
       brandTitle="VOICE HUB"
-      brandVersion="V0.7.5"
+      brandVersion="V0.7.6"
       brandSub="ENDFIELD // ACOUSTIC ARCHIVE TERMINAL"
       navItems={NAV_ITEMS}
       activeTab={activeTab}
@@ -925,6 +949,7 @@ function VoiceHubWorkspace({
           onUpdatePrefs={onUpdatePrefs}
           onUserUpdated={onUserUpdated}
           onTriggerPollScan={(assumeStarted = false) => void pollScanStatus(assumeStarted)}
+          onNotifyStreamChanged={setStreamMode}
         />
       )}
 
